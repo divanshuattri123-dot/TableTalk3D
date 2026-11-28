@@ -13,6 +13,9 @@ export interface GangsterDemand {
   propertyId: number;
   amount: number;
   lastTurn: number;
+  sentTurn?: number;
+  replyByTurn?: number;
+  final?: true;
 }
 
 export interface GangsterState {
@@ -26,6 +29,7 @@ export interface GangsterState {
     demandRounds: number[];
     demand?: GangsterDemand;
     refused: GangsterDemand[];
+    protectedUntil?: Record<string, number>;
     captureRound?: number;
     warrantVotes: string[];
   };
@@ -63,7 +67,8 @@ export function updateGangsterQualification(state: GameState, cash: (player: Pla
   });
   const qualifying: GangsterState["qualifying"] = {};
   for (const entry of portfolio) {
-    if (entry.worth < GANGSTER_WORTH_LIMIT && entry.count <= GANGSTER_DEED_LIMIT && portfolio.every(other => other.id === entry.id || other.worth > entry.worth)) {
+    if (entry.id !== gang.wanted?.playerId && entry.worth < GANGSTER_WORTH_LIMIT && entry.count <= GANGSTER_DEED_LIMIT &&
+        portfolio.every(other => other.id === entry.id || other.worth > entry.worth)) {
       qualifying[entry.id] = Math.min(2, (gang.qualifying[entry.id] ?? 0) + 1);
     }
   }
@@ -78,7 +83,7 @@ function hasOnlyMortgagedDeeds(state: GameState, id: string) {
 export function canBecomeGangster(state: GameState, id: string) {
   const p = state.players.find(player => player.id === id && !player.bankrupt);
   const gang = state.gangster;
-  return Boolean(gang && state.mayor && !gang.wanted && !gang.used.includes(id) &&
+  return Boolean(gang && state.mayor && !gang.wanted &&
     state.phase === "awaitingRoll" && state.activePlayerId === id && state.consecutiveDoubles === 0 &&
     id !== state.mayor.mayorId && p && !p.inJail && p.cash >= 0 &&
     live(state).some(player => player.id !== id && !gang.used.includes(player.id)) &&
@@ -103,6 +108,26 @@ export function gangsterDeeds(state: GameState) {
       live(state).some(p => p.id === owner) && state.mayor?.seats[owner]?.loanStatus !== "seized" &&
       getPurchasableTile(Number(position), state.boardSize, state.city);
   }).map(([position]) => Number(position));
+}
+
+export function gangsterDemandTerms(state: GameState, propertyId: number) {
+  const wanted = state.gangster?.wanted, desk = state.mayor;
+  if (!wanted || !desk || !gangsterDeeds(state).includes(propertyId)) return;
+  const targetId = state.properties[propertyId]!.ownerId!;
+  if ((wanted.protectedUntil?.[targetId] ?? 0) >= desk.round) return;
+  const refusal = wanted.refused.find(entry => entry.propertyId === propertyId && validGangsterDemand(state, entry));
+  if (!refusal) return { targetId };
+  if (refusal.final || turns(state, wanted.playerId) <= (refusal.sentTurn ?? refusal.lastTurn - 1)) return;
+  return { targetId, finalAmount: Math.ceil(refusal.amount * 3 / 2) };
+}
+
+export function recordGangsterRefusal(state: GameState, demand: GangsterDemand) {
+  const wanted = state.gangster!.wanted!;
+  return {
+    ...wanted, demand: undefined,
+    refused: [...wanted.refused.filter(entry => entry.propertyId !== demand.propertyId),
+      { ...demand, lastTurn: turns(state, wanted.playerId) + 2 }]
+  };
 }
 
 export function demandsRemaining(state: GameState) {

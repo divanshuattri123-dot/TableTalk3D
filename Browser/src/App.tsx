@@ -723,7 +723,7 @@ function Controls({
       {settling && <p className="debt-warning" role="alert"><b>Raise {formatMoney(-local.cash)} to continue.</b> Owed to {debt.creditorId === "bank" ? "the bank" : game.players.find(player => player.id === debt.creditorId)?.name} {debt.reason}. Sell buildings, mortgage or trade. Normal play is paused.</p>}
       {local.getOutOfJailCards > 0 && <p className="jail-card">{local.getOutOfJailCards} jail-release card</p>}
 
-      {gangsterChoice && onOpenCity && <button className="secondary-button" type="button" onClick={onOpenCity}>{requiredArrest ? "Required arrest roll" : wanted?.demand?.targetId === local.id ? "Answer Gangster demand" : "Gangster options"}</button>}
+      {gangsterChoice && onOpenCity && <button className="secondary-button" type="button" onClick={onOpenCity}>{requiredArrest ? "Required arrest roll" : wanted?.demand?.targetId === local.id ? (wanted.demand.final ? "Answer final Gangster demand" : "Answer Gangster demand") : "Gangster options"}</button>}
       {game.phase === "awaitingRoll" && isCurrent && !requiredArrest && (
         <div className="action-cluster">
           {local.inJail && (

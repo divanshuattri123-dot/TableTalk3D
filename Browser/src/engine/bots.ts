@@ -1,7 +1,7 @@
 import { usesClassicRules, usesCityDecrees } from "./rules";
 import {
   DEMAND_LIMIT, arrestOfficer, canAttemptArrest, canBecomeGangster, canCapture, canDemand, canGangsterTravel,
-  capturedBy, gangsterDeeds, gangsterJailFee, gangsterStable, mustAttemptArrest, validGangsterDemand, warrantVoters
+  capturedBy, gangsterDeeds, gangsterDemandTerms, gangsterJailFee, gangsterStable, mustAttemptArrest, validGangsterDemand, warrantVoters
 } from "./gangster";
 import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './board';
 import {classicSpendableCash} from './classic';
@@ -387,12 +387,18 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       (mustAttemptArrest(s, officer.id) || Object.keys(wanted.captures).length > 0 && spendable(s,officer) >= 125)) {
       return { type:"GANGSTER_ARREST", playerId:officer.id, wantedId:wanted.playerId, round:desk.round, term:desk.term, die:dice[0] };
     }
+    const rentAtRisk = (position: number) => {
+      const tile = getPurchasableTile(position,s.boardSize,s.city);
+      if (!tile || s.properties[position]?.mortgaged) return 0;
+      return calculateRent(s,position,7) * 3 + tile.price / 5;
+    };
     const demand = wanted?.demand;
     const target = bot(demand?.targetId);
     if (demand && target && validGangsterDemand(s,demand)) {
-      const risk = calculateRent(s,demand.propertyId,7) * (target.botLevel === "pro" ? 1.5 : 1);
+      const reserve = botStyle(target).reserve * (demand.final ? 0.5 : 1);
+      const risk = rentAtRisk(demand.propertyId) * (demand.final ? 1 : 0.8);
       return { type:"GANGSTER_REPLY", playerId:target.id, demandId:demand.id,
-        pay: risk >= demand.amount && spendable(s,target) - demand.amount >= botStyle(target).reserve };
+        pay: risk >= demand.amount && spendable(s,target) - demand.amount >= reserve };
     }
     if (wanted && Object.keys(wanted.captures).length > 0) {
       const voter = warrantVoters(s).find(player => player.bot && !wanted.warrantVotes.includes(player.id));
@@ -400,19 +406,24 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
     }
     if (active && canBecomeGangster(s, active.id) && gangsterDeeds(s).length) return { type:"GANGSTER_ACTIVATE", playerId:active.id };
     if (wanted && active?.id === wanted.playerId) {
-      const rank = (position: number) => calculateRent(s, position, 7) * 2 + (getPurchasableTile(position,s.boardSize,s.city)?.price ?? 0) / 4;
       if (canCapture(s, active.id)) {
-        const refusal = wanted.refused.filter(entry => validGangsterDemand(s,entry))
-          .sort((a,b)=>rank(b.propertyId)-rank(a.propertyId))[0];
+        const refusal = wanted.refused.filter(entry => entry.final && validGangsterDemand(s,entry))
+          .sort((a,b)=>rentAtRisk(b.propertyId)-rentAtRisk(a.propertyId))[0];
         if (refusal) return { type:"GANGSTER_CAPTURE", playerId:active.id, demandId:refusal.id };
       }
       if (canDemand(s, active.id)) {
-        const alreadyRefused = new Set(wanted.refused.map(entry => entry.propertyId));
-        const targets = gangsterDeeds(s).filter(id => !alreadyRefused.has(id)).sort((a,b)=>rank(b)-rank(a));
-        const propertyId = targets[0];
-        if (propertyId !== undefined) {
-          const amount = Math.max(45, Math.min(DEMAND_LIMIT, Math.round(rank(propertyId) / 3)));
-          return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId, amount };
+        const targets = gangsterDeeds(s).flatMap(propertyId => {
+          const terms = gangsterDemandTerms(s,propertyId);
+          const risk = rentAtRisk(propertyId);
+          if (!terms || risk <= 0) return [];
+          return [{ propertyId, risk, ...terms }];
+        }).sort((a,b) => Number(b.finalAmount !== undefined) - Number(a.finalAmount !== undefined) || b.risk - a.risk);
+        const choice = targets[0];
+        if (choice) {
+          const target = s.players.find(player => player.id === choice.targetId)!;
+          const affordable = cityPublicCash(s,target) / 5;
+          const amount = choice.finalAmount ?? Math.max(10, Math.floor(Math.min(DEMAND_LIMIT, choice.risk * 0.55, affordable)));
+          return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
         }
       }
       if (canGangsterTravel(s,active.id)) {
