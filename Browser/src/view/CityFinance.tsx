@@ -55,7 +55,7 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
           value={withdrawal} onChange={event => setWithdrawal(event.target.value)} /></label>
         <button type="submit" disabled={!available || !canDraw}>Fund yourself</button>
       </form>
-      <p role="status">{finance.privateFeedback?.[localId]}</p>
+      {finance.privateFeedback?.[localId] && <p role="status">{finance.privateFeedback[localId]}</p>}
     </div>}
     {local && targets.length > 0 && <div className="city-finance-report">
       <h4>Report a Mayor</h4>

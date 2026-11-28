@@ -1,14 +1,14 @@
-.gangster-panel { display: grid; gap: 8px; padding: 12px; border: 1px solid #b78785; border-radius: 10px; background: #fff4ea; color: #512d35; }
-.gangster-panel p { margin: 0; font-size: 13px; line-height: 1.4; }
+.gangster-panel { display: grid; gap: 8px; padding: 12px; border: 1px solid #b78785; border-radius: 10px; background: #fff4ea; color: #4a242c; }
+.gangster-panel p { margin: 0; font-size: 13px; line-height: 1.4; color: #4a242c; }
 .gangster-heading, .gangster-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .gangster-heading { justify-content: space-between; }
-.gangster-heading h3 { margin: 0; }
-.gangster-heading > span { font-size: 12px; font-weight: 700; }
-.gangster-panel button, .gangster-choice input, .gangster-choice select { min-height: 44px; padding: 6px 9px; border: 1px solid #b78785; border-radius: 8px; background: #fffafa; color: #512d35; font: inherit; }
-.gangster-panel button { font-weight: 700; cursor: pointer; }
-.gangster-panel button:disabled { opacity: .58; cursor: default; }
+.city-modal .gangster-heading h3, .gangster-heading h3 { margin: 0; color: #431d25; }
+.gangster-heading > span { font-size: 12px; font-weight: 700; color: #5c2a35; }
+.gangster-panel button, .gangster-choice input, .gangster-choice select { min-height: 44px; padding: 6px 9px; border: 1px solid #a87472; border-radius: 8px; background: #fffafa; color: #4a242c; font: inherit; }
+.gangster-panel button { background: #f5ded8; font-weight: 800; cursor: pointer; }
+.city-modal .gangster-panel button:disabled, .gangster-panel button:disabled { opacity: .65; cursor: default; }
 .gangster-choice { display: grid; gap: 7px; min-width: 0; }
-.gangster-choice label { display: grid; gap: 3px; font-size: 12px; font-weight: 700; min-width: 0; }
+.gangster-choice label { display: grid; gap: 3px; font-size: 12px; font-weight: 700; min-width: 0; color: #431d25; }
 .gangster-choice input, .gangster-choice select { width: 100%; font-size: 16px; }
 .gangster-arrest-result { display: flex; align-items: center; gap: 10px; color: #512d35; }
 .gangster-arrest-result small { display: block; line-height: 1.35; }

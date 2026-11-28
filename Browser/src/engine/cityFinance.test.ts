@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { nextBotAction } from "./bots";
 import { createInitialState, reduceGame } from "./reducer";
@@ -175,5 +176,13 @@ describe("City Hall funds",()=>{
     expect(cityTileEffect(true,true,true)).toBe("gangster-rent-relief");
     expect(cityTileEffect(true,true)).toBe("city-policy-overlap");
     expect(cityTileEffect(true,false)).toBe("permit-pause");
+  });
+
+  it("sets explicit dark foreground colors on light City Finance and Gangster cards inside City Hall",()=>{
+    const financeCss=readFileSync(new URL("../view/cityFinance.css",import.meta.url),"utf8");
+    const gangsterCss=readFileSync(new URL("../view/gangster.css",import.meta.url),"utf8");
+    expect(financeCss).toMatch(/\.city-finance-program,\s*\.city-finance-private,\s*\.city-finance-report\s*\{[^}]*color:\s*#1b3a2b/);
+    expect(financeCss).toMatch(/\.city-finance-private\s*\{[^}]*color:\s*#4d2027/);
+    expect(gangsterCss).toMatch(/\.city-modal\s+\.gangster-heading\s+h3[^{]*\{[^}]*color:\s*#431d25/);
   });
 });
