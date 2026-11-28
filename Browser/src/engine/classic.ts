@@ -1,5 +1,6 @@
 import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, getTile, isPurchasableTile, railroadPositions, utilityPositions } from "./board";
 import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
+import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
   ARREST_FINE, DEMAND_LIMIT, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canCapture, canDemand, canGangsterTravel,
   capturedBy, gangsterDeeds, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
@@ -353,6 +354,19 @@ class Table {
     else { requireRule(this.s.bankHouses>0,"No houses remain."); this.s.bankHouses--; }
     d.houses++;
   }
+  buy(action: Extract<GameAction,{type:"BUY"}>) {
+    const player = this.active(action.playerId, "awaitingBuy");
+    const pending = this.s.pendingPurchase, tile = getPurchasableTile(action.propertyId,40,this.s.city);
+    requireRule(tile && pending?.propertyId === action.propertyId && !this.s.properties[action.propertyId]!.ownerId,"No matching property purchase.");
+    const quote = cityPrice(this.s, "deeds", tile.price);
+    requireRule(action.quotedPrice === undefined || quote.price <= action.quotedPrice, "The price changed. Check the new price before buying.");
+    this.spend(player.id, quote.price);
+    spendCitySubsidy(this.s, "deeds", quote.subsidy);
+    this.s.properties[action.propertyId]!.ownerId = player.id;
+    this.s.pendingPurchase = undefined;
+    this.endLanding();
+    this.event(`${player.name} bought ${tile.name} for ${money(quote.price)}.`,"money",{playerId:player.id,position:tile.position,amount:quote.price});
+  }
   build(action: Extract<GameAction,{type:"BUILD"}>) {
     const p=this.manage(action.playerId), tile=BOARD[action.propertyId], d=this.s.properties[action.propertyId];
     requireRule(tile?.kind==="property" && d?.ownerId===p.id,"Choose a street deed you own.");
@@ -361,7 +375,9 @@ class Table {
     if (action.operation==="build") {
       requireRule(fullSet(this.s,p.id,tile),"You need an unmortgaged complete colour set.");
       requireRule(!propertyPermitLocked(this.s, tile.position) && !permitPaused(this.s, tile.group, p.id), "City Hall paused building permits for this deed.");
-      requireRule(buildable(this.s,p.id,tile.position,d.houses===4) && classicSpendableCash(this.s,p.id)>=tile.houseCost,"Build evenly with available cash.");
+      const quote = cityPrice(this.s, "buildings", tile.houseCost);
+      requireRule(action.quotedPrice === undefined || quote.price <= action.quotedPrice, "The building price changed. Check the new price before building.");
+      requireRule(buildable(this.s,p.id,tile.position,d.houses===4) && classicSpendableCash(this.s,p.id)>=quote.price,"Build evenly with available cash.");
       requireRule(this.s.auction?.kind!=="house" && this.s.auction?.kind!=="hotel","Finish the building auction first.");
       const kind=d.houses===4?"hotel":"house", stock=kind==="hotel"?this.s.bankHotels:this.s.bankHouses;
       requireRule(stock>0,"The bank has no buildings of that type.");
@@ -379,8 +395,10 @@ class Table {
           this.s.auctionResumePhase=this.s.phase as DebtResumePhase; this.auction(tile.position,kind,targets); return;
         }
       }
-      this.spend(p.id,tile.houseCost); this.addBuilding(tile.position,tile.houseCost);
-      this.event(`${p.name} improved ${tile.name}.`,"money",{playerId:p.id,position:tile.position,amount:tile.houseCost}); return;
+      this.spend(p.id,quote.price);
+      spendCitySubsidy(this.s, "buildings", quote.subsidy);
+      this.addBuilding(tile.position,quote.price);
+      this.event(`${p.name} improved ${tile.name}.`,"money",{playerId:p.id,position:tile.position,amount:quote.price}); return;
     }
     requireRule(!capturedGroup(this.s, tile, p.id), "A Gangster capture froze improvements in this district.");
     requireRule(d.houses>0,"There are no buildings to sell.");
@@ -640,7 +658,7 @@ class Table {
         break;
       }
       case "MOVE_RESULT": { const p=this.active(action.playerId,"awaitingMove"), roll=this.s.pendingRoll!; this.move(p.id,(p.position+roll.total)%40,p.position+roll.total>=40); this.s.pendingRoll=undefined; this.land(p.id); break; }
-      case "BUY": { const p=this.active(action.playerId,"awaitingBuy"), pending=this.s.pendingPurchase; requireRule(pending?.propertyId===action.propertyId && !this.s.properties[action.propertyId]!.ownerId,"No matching property purchase."); const tile=getPurchasableTile(action.propertyId,40)!; this.spend(p.id,tile.price); this.s.properties[action.propertyId]!.ownerId=p.id; this.s.pendingPurchase=undefined; this.endLanding(); this.event(`${p.name} bought ${tile.name} for ${money(tile.price)}.`,"money",{playerId:p.id,position:tile.position,amount:tile.price}); break; }
+      case "BUY": this.buy(action); break;
       case "DECLINE_BUY": { this.active(action.playerId,"awaitingBuy"); const id=this.s.pendingPurchase!.propertyId; this.s.pendingPurchase=undefined; this.auction(id); break; }
       case "AUCTION_BID": this.bid(action); break;
       case "BUILD": this.build(action); break;

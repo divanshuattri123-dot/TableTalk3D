@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { createInitialState, reduceGame } from "./reducer";
+import { advanceCityRound, mayorCanGrantLoan, newTerm, projectCityState } from "./mayor";
+import { availableCityFunds, cityPrice, nextMayorFine } from "./cityFinance";
+import { cityTileEffect } from "../view/palette";
+import type { GameAction, GameState, Player } from "./types";
+
+const order = Array.from({length:16},(_,index)=>index);
+function room(finance = true) {
+  let state=createInitialState("FUND");
+  for(const [id,color] of [["a","red"],["b","blue"],["c","green"]]) {
+    state=apply(state,{type:"JOIN",player:{id:id!,name:id!,color:color!}});
+  }
+  state=apply(state,{type:"SET_MODE",playerId:"a",mode:"mayor",mayorClassic:true,financeEnabled:finance ? true : undefined});
+  return apply(state,{type:"START",playerId:"a",firstPlayerId:"a",deckOrder:{chance:order,community:order},
+    setupRolls:[[{playerId:"a",dice:[6,6]},{playerId:"b",dice:[4,5]},{playerId:"c",dice:[2,3]}]]});
+}
+function apply(state:GameState,action:GameAction) {
+  const next=reduceGame(state,action);
+  expect(next.notice,action.type).toBeUndefined();
+  return next;
+}
+const cash=(s:GameState,id:string)=>s.players.find(player=>player.id===id)!.cash;
+const player=(s:GameState,id:string,patch:Partial<Player>):GameState=>({...s,players:s.players.map(p=>p.id===id?{...p,...patch}:p)});
+const budget=(s:GameState,program:"deeds"|"buildings",amount:number)=>apply(s,{
+  type:"CITY_FUND_PROGRAM",playerId:s.mayor!.mayorId,term:s.mayor!.term,program,budget:amount
+});
+const draw=(s:GameState,amount:number)=>apply(s,{
+  type:"CITY_FUND_YOURSELF",playerId:s.mayor!.mayorId,term:s.mayor!.term,amount
+});
+const report=(s:GameState,playerId:string,targetId="a")=>apply(s,{type:"CITY_REPORT_MAYOR",playerId,targetId});
+const purchase=(s:GameState,position:number):GameState=>({...s,activePlayerId:"b",phase:"awaitingBuy",pendingPurchase:{playerId:"b",propertyId:position}});
+const deed=(s:GameState,position:number,houses:0|4):GameState=>({...s,properties:{...s.properties,[position]:{ownerId:"b",houses,mortgaged:false}}});
+
+describe("City Hall funds",()=>{
+  it("enables the new budget only in rooms started with the feature",()=>{
+    const oldRoom=room(false);
+    expect(oldRoom.mayor?.finance).toBeUndefined();
+    expect(projectCityState(oldRoom,"b").mayor?.treasury).toBe(400);
+    expect(room().mayor?.finance?.budgets).toEqual({deeds:0,buildings:0});
+  });
+
+  it("pays exactly 30% for a bank deed, keeps the programme solvent and rejects a stale low price",()=>{
+    const before=budget(room(),"deeds",30);
+    expect(before.mayor?.treasury).toBe(370);
+    const first=purchase(before,3);
+    const result=apply(first,{type:"BUY",playerId:"b",propertyId:3,quotedPrice:42});
+    expect(result.properties[3]?.ownerId).toBe("b");
+    expect(cash(result,"b")).toBe(cash(first,"b")-42);
+    expect(result.mayor?.finance?.budgets.deeds).toBe(12);
+    expect(before.mayor?.finance?.budgets.deeds).toBe(30);
+    expect(cityPrice(result,"deeds",60)).toEqual({price:60,subsidy:0});
+    const next=purchase(result,1);
+    const rejected=reduceGame(next,{type:"BUY",playerId:"b",propertyId:1,quotedPrice:42});
+    expect(rejected.notice).toContain("price changed");
+    expect(cash(rejected,"b")).toBe(cash(next,"b"));
+    expect(rejected.properties[1]?.ownerId).toBeUndefined();
+  });
+
+  it("covers half of a house and hotel and bases building refunds on cash actually paid",()=>{
+    let s=budget(deed(deed(room(),1,0),3,0),"buildings",50);
+    const initial=cash(s,"b");
+    s=apply(s,{type:"BUILD",playerId:"b",propertyId:1,operation:"build",quotedPrice:25});
+    expect(cash(s,"b")).toBe(initial-25);
+    expect(s.properties[1]?.buildingCosts).toEqual([25]);
+    expect(s.mayor?.finance?.budgets.buildings).toBe(25);
+    const sold=apply(s,{type:"BUILD",playerId:"b",propertyId:1,operation:"sell"});
+    expect(cash(sold,"b")-cash(s,"b")).toBe(12.5);
+    s=deed(deed(s,1,4),3,4);
+    s=apply(s,{type:"BUILD",playerId:"b",propertyId:1,operation:"build",quotedPrice:25});
+    expect(s.properties[1]?.houses).toBe(5);
+    expect(s.properties[1]?.buildingCosts?.at(-1)).toBe(25);
+    expect(s.mayor?.finance?.budgets.buildings).toBe(0);
+  });
+
+  it("protects funded programmes and auction backing from emergency loans and private withdrawals",()=>{
+    let s=budget(budget(room(),"deeds",170),"buildings",110);
+    s={...s, auction:{id:1,propertyId:6,landingPlayerId:"b",currentBid:0,eligiblePlayerIds:["b"],passedPlayerIds:[],
+      cityBacking:{limit:100,playerIds:["b"]}}};
+    expect(availableCityFunds(s)).toBe(20);
+    expect(mayorCanGrantLoan(s,"b",21)).toBe(false);
+    expect(draw(s,21).mayor?.treasury).toBe(120);
+    expect(draw(s,20).mayor?.treasury).toBe(100);
+    const refund=budget(s,"deeds",0);
+    expect(refund.mayor?.treasury).toBe(290);
+    expect(refund.mayor?.finance?.budgets.deeds).toBe(0);
+  });
+
+  it("keeps the non-actor and spectator snapshots identical after private spending, including the journal index",()=>{
+    const initial={...room(),notice:"An earlier public notice."};
+    const secret=reduceGame(initial,{type:"CITY_FUND_YOURSELF",playerId:"a",term:1,amount:75});
+    expect(cash(secret,"a")).toBe(cash(initial,"a")+75);
+    expect(secret.mayor?.treasury).toBe(325);
+    expect(secret.nextEventId).toBe(initial.nextEventId);
+    for(const id of ["b","c",undefined]) expect(projectCityState(secret,id)).toEqual(projectCityState(initial,id));
+    expect(projectCityState(secret,"a").mayor?.finance?.diverted).toEqual({a:75});
+    expect(projectCityState(secret,"a").mayor?.finance?.privateFeedback?.a).toMatch(/₹75/);
+  });
+
+  it("returns the money plus doubling fines when caught, even after the Mayor rotates",()=>{
+    let s=draw(room(),100);
+    s=report(s,"b");
+    expect(s.mayor?.treasury).toBe(500);
+    expect(s.mayor?.finance?.diverted).toEqual({});
+    expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(200);
+    s=advanceCityRound(s);
+    s=draw(s,50);
+    s=advanceCityRound(s);
+    expect(s.mayor?.mayorId).toBe("b");
+    s=report(s,"c");
+    expect(s.mayor?.treasury).toBe(700);
+    expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
+    s={...s,mayor:newTerm(s.mayor!,"a")};
+    expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
+  });
+
+  it("charges ₹200 for a clean report and keeps unpaid restitution in the debt queue",()=>{
+    const initial=room();
+    let clean=report(initial,"b");
+    expect(cash(clean,"b")).toBe(cash(initial,"b")-200);
+    expect(clean.mayor?.treasury).toBe(600);
+    expect(reduceGame(clean,{type:"CITY_REPORT_MAYOR",playerId:"b",targetId:"a"}).notice).toBeTruthy();
+    clean=report(player(draw(room(),175),"a",{cash:15}),"b");
+    expect(clean.phase).toBe("awaitingDebt");
+    expect(clean.debts?.[0]).toMatchObject({playerId:"a",amount:260,city:true});
+    expect(clean.mayor?.treasury).toBe(240);
+  });
+
+  it("gives captured deeds visual priority while maintaining purple and black for ordinary permits",()=>{
+    expect(cityTileEffect(false,false,true)).toBe("gangster-capture");
+    expect(cityTileEffect(false,true,true)).toBe("gangster-rent-relief");
+    expect(cityTileEffect(true,true,true)).toBe("gangster-rent-relief");
+    expect(cityTileEffect(true,true)).toBe("city-policy-overlap");
+    expect(cityTileEffect(true,false)).toBe("permit-pause");
+  });
+});

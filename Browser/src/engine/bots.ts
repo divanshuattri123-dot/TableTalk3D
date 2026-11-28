@@ -5,6 +5,7 @@ import {
 } from "./gangster";
 import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './board';
 import {classicSpendableCash} from './classic';
+import { availableCityFunds, cityPrice } from "./cityFinance";
 import {calculateRent,canTradeProperty,decisionPlayerId,reduceGame} from './reducer';
 import {DUEL_VETO_COST,auctionCredit,canChallengeCityProject,cityLoanAvailable,cityLoanBalance,cityPolicyAvailable,cityPublicCash,citySeizedOwner,cityStable,propertyPermitLocked,LOAN_AMOUNT,MAYOR_MOVE_SPACES,mayorCanGrantLoan,mayorCanReleaseJail,PERMIT_LOCK_COUNT,nextAuditFine,nextAuditMiss,projectCityState,RENT_RELIEF_PERCENT,rentRelief,reserveLevy,trainOffer} from './mayor';
 import type {BotTradeNote,ColorGroup,Dice,GameAction,GameState,Player,TradeOffer} from './types';
@@ -352,13 +353,13 @@ function developmentMortgage(s: GameState, p: Player, strategy: ProStrategy, res
   const cash = spendable(s,p), owned = deeds(s,p);
   const development = owned.flatMap(tile => {
     const level = s.properties[tile.position]?.houses;
-    if (tile.kind !== "property" || level === 4 || cash >= tile.houseCost + reserve ||
+    if (tile.kind !== "property" || level === 4 || cash >= cityPrice(s,"buildings",tile.houseCost).price + reserve ||
         strategy.thirdHouseBridgeOnly && level !== 2) return [];
     const score = buildingPriority(s,p,tile,strategy);
     return score >= 0.15 ? [{ tile, score }] : [];
   }).sort((a,b)=>b.score-a.score)[0];
   if (!development) return [];
-  const shortfall = development.tile.houseCost + reserve - cash;
+  const shortfall = cityPrice(s,"buildings",development.tile.houseCost).price + reserve - cash;
   const collateral = owned.filter(tile => !s.properties[tile.position]?.mortgaged &&
     (tile.kind === "utility" || tile.kind === "property" && !completesDistrict(s,tile,p.id)) &&
     tile.mortgageValue >= shortfall && mortgagePriority(s,p,tile) < development.score * 0.5 &&
@@ -416,7 +417,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       }
       if (canGangsterTravel(s,active.id)) {
         const board = getBoard(s.boardSize,s.city).filter(isPurchasableTile);
-        const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && tile.price <= spendable(s,active) - 100)
+        const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && cityPrice(s,"deeds",tile.price).price <= spendable(s,active) - 100)
           .sort((a,b)=>b.price-a.price)[0];
         const safe = board.find(tile => s.properties[tile.position]?.ownerId === active.id || capturedBy(s,tile.position) === active.id);
         const target = purchase ?? (active.cash < 450 ? safe : undefined);
@@ -426,7 +427,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
   }
   const actingMayor=bot(desk?.mayorId);
   if (desk?.office && actingMayor?.botLevel === "pro" && s.debts?.[0]?.playerId === actingMayor.id && actingMayor.cash < 0) {
-    const amount = Math.min(Math.ceil(-actingMayor.cash + 15), Math.floor(desk.treasury));
+    const amount = Math.min(Math.ceil(-actingMayor.cash + 15), Math.floor(availableCityFunds(s)));
     if (mayorCanGrantLoan(s, actingMayor.id, amount)) {
       const loan = { type: "CITY_GRANT_LOAN", playerId: actingMayor.id, term: desk.term, targetId: actingMayor.id, amount } as const;
       if (legal(loan)) return loan;
@@ -476,7 +477,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
             if(mayorCanReleaseJail(s,playerId) && (mayorStrategy ? !shouldHoldJail(s, mayor, mayorStrategy)
         : mayor.botLevel!=='pro' || upcomingRent(s,mayor)<200))
         return {type:'CITY_RELEASE_JAIL',playerId,term,targetId:playerId};
-      const loan = Math.min(desk.treasury, mayor.botLevel === "pro"
+      const loan = Math.min(availableCityFunds(s), mayor.botLevel === "pro"
         ? Math.max(LOAN_AMOUNT, (mayorStrategy ? strategicReserve(s, mayor, mayorStrategy) : proReserve(s, mayor)) - mayor.cash)
         : LOAN_AMOUNT);
       const amount = mayorStrategy ? Math.floor(loan) : loan;
@@ -684,18 +685,19 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
   if(s.phase==='awaitingMove')return {type:'MOVE_RESULT',playerId};
   if(s.phase==='awaitingBuy'&&s.pendingPurchase){
     const propertyId=s.pendingPurchase.propertyId,tile=getPurchasableTile(propertyId,s.boardSize);
-    const buy={type:'BUY',playerId,propertyId} as const;
+    const paid=tile ? cityPrice(s,"deeds",tile.price).price : Infinity;
+    const buy={type:'BUY',playerId,propertyId,quotedPrice:paid} as const;
     if (strategy && tile) {
       const reserve = strategicReserve(s, p, strategy);
       const ceiling = propertyCeiling(s, p, tile, strategy);
       const completes = completesDistrict(s, tile, p.id);
       const minCash = completes ? Math.floor(reserve * 0.72) : reserve;
-      if (cash >= tile.price + minCash && (ceiling >= tile.price || cash >= tile.price + reserve + 300) && legal(buy)) return buy;
+      if (cash >= paid + minCash && (ceiling >= paid || cash >= paid + reserve + 300) && legal(buy)) return buy;
       // Bridge a small shortfall for the final deed with a low-value deed outside that district.
-      if (tile.kind === "property" && completes && cash >= tile.price - 130 && cash < tile.price + minCash) {
+      if (tile.kind === "property" && completes && cash >= paid - 130 && cash < paid + minCash) {
         const spare = owned.filter(deed => !s.properties[deed.position]?.mortgaged &&
           (deed.kind === "utility" || deed.kind === "property" && deed.group !== tile.group && !completesDistrict(s,deed,p.id)) &&
-          cash + deed.mortgageValue >= tile.price + minCash);
+          cash + deed.mortgageValue >= paid + minCash);
         spare.sort((a,b)=>mortgagePriority(s,p,a)-mortgagePriority(s,p,b));
         const funding = first(spare.map(deed=>({type:"MORTGAGE",playerId,propertyId:deed.position,mortgage:true})));
         if (funding) return funding;
@@ -705,7 +707,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
     const complete=tile?.kind==='property'&&colorGroupTiles(tile.group,s.boardSize).every(t=>t.position===tile.position||s.properties[t.position]?.ownerId===p.id);
     const reserve=p.botLevel==='pro'?proReserve(s,p):style.reserve;
     const remaining=complete?(p.botLevel==='pro'?Math.max(75,reserve-150):50):reserve;
-    return tile&&cash>=tile.price+remaining&&legal(buy)?buy:{type:'DECLINE_BUY',playerId};
+    return tile&&cash>=paid+remaining&&legal(buy)?buy:{type:'DECLINE_BUY',playerId};
   }
   if(s.phase==='awaitingEndTurn'){
     if (profile && !profile.thirdHouseBridgeOnly) {
@@ -720,7 +722,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
           const action = { type:"MORTGAGE",playerId,propertyId:tile.position,mortgage:false } as const;
           return cash >= cost + reserve && score >= 0.09 ? [{ score, action }] : [];
         }
-        if (tile.kind !== "property" || cash < tile.houseCost + reserve) return [];
+        if (tile.kind !== "property" || cash < cityPrice(s,"buildings",tile.houseCost).price + reserve) return [];
         const score = buildingPriority(s,p,tile,profile);
         const action = { type:"BUILD",playerId,propertyId:tile.position,operation:"build" } as const;
         return score >= 0.06 ? [{ score, action }] : [];
@@ -734,7 +736,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       }
     }
     const usableReserve=p.botLevel==='pro'?proReserve(s,p):style.buildReserve;
-    const upgrades=owned.filter(t=>t.kind==='property' && !propertyPermitLocked(s,t.position) && s.properties[t.position]!.houses<5&&cash>=t.houseCost+usableReserve);
+    const upgrades=owned.filter(t=>t.kind==='property' && !propertyPermitLocked(s,t.position) && s.properties[t.position]!.houses<5&&cash>=cityPrice(s,"buildings",t.houseCost).price+usableReserve);
     upgrades.sort((a,b)=>p.botLevel==="pro"
       ? buildReturn(s,p,b.position)-buildReturn(s,p,a.position)
       : s.properties[a.position]!.houses-s.properties[b.position]!.houses);

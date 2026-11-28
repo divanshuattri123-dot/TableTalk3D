@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {getBoard, getTile} from "../engine/board";
 import {formatRupees} from "../engine/currency";
+import {availableCityFunds} from "../engine/cityFinance";
 import {LOAN_AMOUNT, LOAN_REPAYMENT_TURNS, MAYOR_MOVE_SPACES, PERMIT_LOCK_COUNT, cityLoanTotal, citySeizedOwner, mayorCanGrantLoan, mayorCanReleaseJail} from "../engine/mayor";
 import type {CityAction} from "../engine/mayor";
 import type {GameState} from "../engine/types";
@@ -16,6 +17,7 @@ export default function MayorOffice({game, localId, available, loansOnly, loanAv
   const [confirmMove, setConfirmMove] = useState(false);
   const desk = game.mayor!;
   const office = desk.office!;
+  const freeFunds = availableCityFunds(game);
   const inOffice = desk.mayorId === localId && game.phase !== "gameOver";
   const board = getBoard(game.boardSize, game.city);
   const streets = board.filter(tile => tile.kind === "property");
@@ -25,7 +27,7 @@ export default function MayorOffice({game, localId, available, loansOnly, loanAv
   const debtor = game.debts?.[0];
   const recipient = borrower || (eligible.some(player => player.id === debtor?.playerId) ? debtor!.playerId : "");
   const defaultAmount = recipient === debtor?.playerId && debtor.amount
-    ? Math.min(Math.floor(desk.treasury), Math.ceil(debtor.amount)) : Math.min(Math.floor(desk.treasury), LOAN_AMOUNT);
+    ? Math.min(Math.floor(freeFunds), Math.ceil(debtor.amount)) : Math.min(Math.floor(freeFunds), LOAN_AMOUNT);
   const principal = Number(amount ?? defaultAmount);
   const moveUsed = office.rivalMoveTerm === desk.term;
   const canMove = available && game.activePlayerId === localId && !moveUsed;
@@ -78,11 +80,11 @@ export default function MayorOffice({game, localId, available, loansOnly, loanAv
             {game.players.filter(player => !player.bankrupt).map(player => <option key={player.id} value={player.id}
               disabled={!eligible.some(candidate => candidate.id === player.id)}>{player.name}{player.id === localId ? " (you)" : ""}</option>)}
           </select></label>
-          <label>Loan amount<input type="number" inputMode="numeric" min="1" max={Math.floor(desk.treasury)} step="1" value={amount ?? String(defaultAmount)}
+          <label>Loan amount<input type="number" inputMode="numeric" min="1" max={Math.floor(freeFunds)} step="1" value={amount ?? String(defaultAmount)}
             onChange={event => setAmount(event.target.value)} /></label>
         </div>
-        <p><small>{Number.isSafeInteger(principal) && principal > 0 && principal <= desk.treasury
-          ? `Repayment ${formatRupees(cityLoanTotal(principal))}` : `Available in City Funds ${formatRupees(desk.treasury)}`}</small></p>
+        <p><small>{Number.isSafeInteger(principal) && principal > 0 && principal <= freeFunds
+          ? `Repayment ${formatRupees(cityLoanTotal(principal))}` : `Available in City Funds ${formatRupees(freeFunds)}`}</small></p>
         <div className="city-actions"><button type="button" disabled={!loanAvailable || !mayorCanGrantLoan(game, recipient, principal)}
           onClick={() => sendAction({type:"CITY_GRANT_LOAN",...terms,targetId:recipient,amount:principal})}>Issue city loan</button></div>
       </section>

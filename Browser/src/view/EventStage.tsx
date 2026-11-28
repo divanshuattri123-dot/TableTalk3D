@@ -1,4 +1,5 @@
 import { capturedBy } from "../engine/gangster";
+import { cityPrice } from "../engine/cityFinance";
 import { usesClassicRules, usesCityDecrees } from "../engine/rules";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -44,6 +45,7 @@ export function PlayerPortrait({ player }: { player: Player }) {
 export function TitleDeed({ game, position, rent }: { game: GameState; position: number; rent?: number }) {
   const tile = getPurchasableTile(position, game.boardSize, game.city);
   if (!tile) return null;
+  const buildingPrice = tile.kind === "property" ? cityPrice(game,"buildings",tile.houseCost).price : 0;
   const stripe = tile.kind === "property" ? GROUP_COLORS[tile.group] : tile.kind === "railroad" ? "#34465c" : "#d4a234";
   const rows = tile.kind === "property" ? [
     ["Rent", tile.rent[0]], ["Full colour set", tile.rent[0] * 2], ...tile.rent.slice(1).map((value, i) => [i === 4 ? "With HOTEL" : `With ${i + 1} house${i ? "s" : ""}`, value])
@@ -60,7 +62,7 @@ export function TitleDeed({ game, position, rent }: { game: GameState; position:
       <p className="title-deed-detail">{usesCityDecrees(game) ? `District relief cuts rent here by ${RENT_RELIEF_PERCENT}%` : `${RENT_RELIEF_PERCENT}% off your first qualifying rent payment this round`}</p>}
     <div className="deed-symbol">{tile.kind === "railroad" ? "🚂" : tile.kind === "utility" ? "⚡" : "⌂"}</div>
     <dl>{rows.map(([label, value]) => <div key={label} className={value === rent ? "applicable-rent" : ""}><dt>{label}</dt><dd>{typeof value === "number" ? money(value) : value}</dd></div>)}</dl>
-    <footer><p>Mortgage value <b>{money(tile.mortgageValue)}</b></p>{isStreetTile(tile) && <><p>Houses cost <b>{money(tile.houseCost)} each</b></p><p>Hotel costs <b>{money(tile.houseCost)} + 4 houses</b></p></>}<small>{isStreetTile(tile) ? "Own the complete colour set. Build evenly." : tile.kind === "utility" ? usesClassicRules(game) ? "Roll again to determine utility rent. No token movement." : "Multiply by the total of the landing dice." : "More railroads mean higher rent."}</small></footer>
+    <footer><p>Mortgage value <b>{money(tile.mortgageValue)}</b></p>{isStreetTile(tile) && <><p>Houses cost <b>{money(buildingPrice)} each</b></p><p>Hotel costs <b>{money(buildingPrice)} + 4 houses</b></p></>}<small>{isStreetTile(tile) ? "Own the complete colour set. Build evenly." : tile.kind === "utility" ? usesClassicRules(game) ? "Roll again to determine utility rent. No token movement." : "Multiply by the total of the landing dice." : "More railroads mean higher rent."}</small></footer>
   </article>;
 }
 
@@ -167,9 +169,10 @@ function EventPresentation({ game, frame, busy, localId, sendAction, onCardRead,
   }
   if (game.pendingPurchase && !game.pendingTrade && game.phase === "awaitingBuy" && !busy) {
     const position = game.pendingPurchase.propertyId, tile = getPurchasableTile(position, game.boardSize, game.city)!;
+    const quote = cityPrice(game,"deeds",tile.price);
     return <div className="event-backdrop purchase-backdrop" hidden={financeTradeMinimised}><section className="purchase-stage" role="dialog" aria-modal="true" aria-label={`Purchase ${tile.name}`}>
       <div className="sale-intro"><p className="event-ribbon" style={{ background: current?.color }}>FOR SALE</p><h1>{tile.name}</h1><p>{current?.name} landed here.</p><Character pose="presenting" /></div><TitleDeed game={game} position={position} />
-      <div className="sale-actions"><p>Bank price<strong>{money(tile.price)}</strong></p>{acting ? <><button className="event-primary" type="button" disabled={(me?.cash ?? 0) < tile.price} onClick={() => sendAction({ type: "BUY", playerId: localId, propertyId: position })}>Buy property</button><button className="event-secondary" type="button" onClick={() => sendAction({ type: "DECLINE_BUY", playerId: localId })}>Start auction</button><small>Your cash: {money(me?.cash ?? 0)}<br />Declining opens bidding to everybody.</small></> : <p className="auction-waiting">Waiting for {current?.name} to buy or auction.</p>}{financeTools}{loanTools}</div>
+      <div className="sale-actions"><p>Bank price<strong>{money(quote.price)}</strong></p>{quote.subsidy > 0 && <small className="city-price-note">City pays {money(quote.subsidy)} · 30% off</small>}{acting ? <><button className="event-primary" type="button" disabled={classicSpendableCash(game,localId) < quote.price} onClick={() => sendAction({ type: "BUY", playerId: localId, propertyId: position, quotedPrice: quote.price })}>Buy property</button><button className="event-secondary" type="button" onClick={() => sendAction({ type: "DECLINE_BUY", playerId: localId })}>Start auction</button><small>Your cash: {money(me?.cash ?? 0)}<br />Declining opens bidding to everybody.</small></> : <p className="auction-waiting">Waiting for {current?.name} to buy or auction.</p>}{financeTools}{loanTools}</div>
     </section></div>;
   }
   if (game.pendingTrade && !busy) return null;

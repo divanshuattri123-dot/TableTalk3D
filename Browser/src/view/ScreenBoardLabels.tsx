@@ -81,10 +81,13 @@ export default memo(function ScreenBoardLabels({ size,city,reliefDistrict,permit
   }, [size, board, wheelPosition]);
   return <div className="screen-board-labels" ref={root}>
     {board.map(tile => {
-      const effect = tile.kind === "property" ? cityTileEffect(
-        tile.group === permitDistrict || pausedDeeds?.includes(tile.position) === true, tile.group === reliefDistrict
-      ) : undefined;
-      return <div className={`screen-tile-label${isPurchasableTile(tile) ? " has-price" : ""}${effect ? ` is-${effect}` : ""}${capturedDeeds?.includes(tile.position) ? " gangster-captured" : ""}`} key={tile.position} hidden aria-hidden="true" ref={node => { if (node) nodes.current.set(tile.position, node); else nodes.current.delete(tile.position); }}>
+      const captured = capturedDeeds?.includes(tile.position) === true;
+      const effect = cityTileEffect(
+        tile.kind === "property" && (tile.group === permitDistrict || pausedDeeds?.includes(tile.position) === true),
+        tile.kind === "property" && tile.group === reliefDistrict,
+        captured
+      );
+      return <div className={`screen-tile-label${isPurchasableTile(tile) ? " has-price" : ""}${effect ? ` is-${effect}` : ""}${captured ? " gangster-captured" : ""}`} key={tile.position} hidden aria-hidden="true" ref={node => { if (node) nodes.current.set(tile.position, node); else nodes.current.delete(tile.position); }}>
       <svg className="screen-tile-name" aria-label={printedBoardLabel(tile)}>{boardSymbol(tile) && <image href={`${import.meta.env.BASE_URL}board-icons/${boardSymbol(tile)}.svg`} preserveAspectRatio="xMidYMid meet" />}{[0, 1, 2].map(line => <text key={line} x="50%" textAnchor="middle" dominantBaseline="central" lengthAdjust="spacingAndGlyphs" />)}</svg>
       {isPurchasableTile(tile) && <strong className="screen-tile-price"><i>₹</i>{tile.price}</strong>}
       </div>;

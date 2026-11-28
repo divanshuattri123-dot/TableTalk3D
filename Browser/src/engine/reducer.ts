@@ -1,4 +1,5 @@
 import { newGangsterState, reconcileGangster } from "./gangster";
+import { availableCityFunds, FALSE_REPORT_FINE, newCityFinance, nextMayorFine, reportableMayors } from "./cityFinance";
 import {
   cityText,
   getBoard,
@@ -729,7 +730,9 @@ const handleStart = (state: GameState, action: Extract<GameAction, { type: "STAR
     }, action);
     if (next.notice) return reject(state, next.notice);
     if (state.mode !== "mayor") return next;
-    const city = { ...next, mayor: startCity(next.players, action.firstPlayerId, state.mayorOffice, state.mayorClassic),
+    const mayor = startCity(next.players, action.firstPlayerId, state.mayorOffice, state.mayorClassic);
+    if (state.mayorClassic && state.financeEnabled) mayor.finance = newCityFinance(action.firstPlayerId);
+    const city = { ...next, mayor,
       ...(state.mayorClassic && state.gangsterEnabled ? { gangster: newGangsterState() } : {}) };
     return city;
   }
@@ -1550,7 +1553,27 @@ function closeWheel(state: GameState, reveal: boolean): GameState {
     { playerId, position: fortPosition(next), amount: prize });
 }
 
+function fundYourself(state: GameState, action: Extract<CityAction, { type: "CITY_FUND_YOURSELF" }>): GameState {
+  const desk = state.mayor, finance = desk?.finance;
+  const actor = playerById(state, action.playerId);
+  if (!desk || !finance || desk.mayorId !== action.playerId || !actor || actor.bankrupt) return state;
+  const available = availableCityFunds(state);
+  const allowed = action.term === desk.term && cityStable(state) && Number.isSafeInteger(action.amount) &&
+    action.amount > 0 && action.amount <= available;
+  const privateFeedback = { ...finance.privateFeedback,
+    [actor.id]: allowed ? `You moved ${formatRupees(action.amount)} into your own cash.` :
+      "Enter a whole-rupee amount from available funds during a regular decision."
+  };
+  if (!allowed) return { ...state, mayor: { ...desk, finance: { ...finance, privateFeedback } } };
+  const next = withPlayer(state, actor.id, player => ({ ...player, cash: roundRupees(player.cash + action.amount) }));
+  const diverted = { ...finance.diverted, [actor.id]: roundRupees((finance.diverted[actor.id] ?? 0) + action.amount) };
+  return { ...next, mayor: { ...desk, treasury: roundRupees(desk.treasury - action.amount),
+    finance: { ...finance, diverted, privateFeedback }
+  } };
+}
+
 function handleCityAction(original: GameState, action: CityAction): GameState {
+  if (action.type === "CITY_FUND_YOURSELF") return fundYourself(original, action);
   const desk = original.mayor;
   const player = playerById(original, action.playerId);
   const taxDecision = action.type === "CITY_PAY_TAX" || action.type === "CITY_DEFER_TAX";
@@ -1567,6 +1590,51 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
   const solvent = state.players.filter(candidate => !candidate.bankrupt);
   const instant = usesCityDecrees(state);
   switch (action.type) {
+    case "CITY_FUND_PROGRAM": {
+      const finance = desk.finance;
+      const validProgram = action.program === "deeds" || action.program === "buildings";
+      if (!office || !finance || !validProgram) return reject(state, "Only this term’s Mayor can allocate a subsidy budget.");
+      const oldBudget = finance.budgets[action.program];
+      const difference = roundRupees(action.budget - oldBudget);
+      if (!Number.isFinite(action.budget) || action.budget < 0 || !Number.isSafeInteger(Math.round(action.budget * 100)) ||
+        roundRupees(action.budget) !== action.budget || difference > availableCityFunds(state)) {
+        return reject(state, "Choose a non-negative budget within the funds available for this programme.");
+      }
+      if (!difference) return state;
+      const budgets = { ...finance.budgets, [action.program]: action.budget };
+      const next = { ...state, mayor: { ...desk, treasury: roundRupees(desk.treasury - difference),
+        finance: { ...finance, budgets }
+      } };
+      const title = action.program === "deeds" ? "property purchases" : "houses and hotels";
+      return civicEvent(next, `${player.name} set the subsidy for ${title} to ${formatRupees(action.budget)}.`, "policy", { playerId: id });
+    }
+    case "CITY_REPORT_MAYOR": {
+      const finance = desk.finance;
+      if (!finance || finance.reported[id] === desk.round || !reportableMayors(state,id).some(candidate => candidate.id === action.targetId)) {
+        return reject(state, "You can report one eligible current or former Mayor per round.");
+      }
+      const target = action.targetId;
+      const amount = finance.diverted[target] ?? 0;
+      const reported = { ...finance.reported, [id]: desk.round };
+      const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported } } };
+      if (!amount) return civicEvent(
+        makePayment(caseState, id, "bank", FALSE_REPORT_FINE, "for an unsubstantiated Mayor report", "city"),
+        `${player.name} reported ${playerName(state,target)}. The books were clear. ${player.name} must pay ${formatRupees(FALSE_REPORT_FINE)}.`,
+        "policy", { playerId:id, recipientId:target, amount:FALSE_REPORT_FINE }
+      );
+      const fine = nextMayorFine(finance,target);
+      const diverted = { ...finance.diverted };
+      const privateFeedback = { ...finance.privateFeedback };
+      delete diverted[target];
+      delete privateFeedback[target];
+      const convictions = { ...finance.convictions, [target]: (finance.convictions[target] ?? 0) + 1 };
+      const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, diverted, privateFeedback, convictions } } };
+      return civicEvent(
+        makePayment(settled, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city"),
+        `${playerName(state,target)} was found guilty. City Hall ordered ${formatRupees(amount)} returned plus a ${formatRupees(fine)} fine.`,
+        "policy", { playerId:target, recipientId:id, amount:roundRupees(amount + fine) }
+      );
+    }
     case "CITY_PAY_TAX":
     case "CITY_DEFER_TAX": {
       const available = spendableCash(state, id);
@@ -1820,6 +1888,10 @@ function afterCityAction(before: GameState, state: GameState): GameState {
       next = civicEvent(next, `${CITY_POLICIES[droppedPolicy.kind]} ended after the Mayor went bankrupt.`, "policy");
     }
   }
+  if (desk.finance && desk.mayorId && !desk.finance.mayors.includes(desk.mayorId)) {
+    desk = { ...desk, finance: { ...desk.finance, mayors: [...desk.finance.mayors, desk.mayorId] } };
+    next = { ...next, mayor: desk };
+  }
   if (before.mayor?.term !== desk.term && desk.mayorId) {
     if (!usesCityDecrees(next)) {
       next = civicEvent(next, playerName(next, desk.mayorId) + " took office as Mayor.", "office", { playerId: desk.mayorId });
@@ -1898,9 +1970,13 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
       const mayorClassic = action.mode === "mayor" && action.mayorClassic === true ? true : undefined;
       const classic = usesClassicRules({ mode: action.mode, mayorClassic });
       const initial = createInitialState(state.roomCode, classic ? 40 : boardSizeForPlayers(state.players.length));
-      return addEvent({ ...state, mode: action.mode, mayorOffice: action.mode === "mayor" && (mayorClassic || action.mayorOffice === true) ? true : undefined, mayorClassic, gangsterEnabled: mayorClassic && action.gangsterEnabled === true ? true : undefined, rulesEdition: mayorClassic ? 'hasbro-2025' : classic ? action.rulesEdition : undefined, boardSize: initial.boardSize, properties: initial.properties,
+      return addEvent({ ...state, mode: action.mode, mayorOffice: action.mode === "mayor" && (mayorClassic || action.mayorOffice === true) ? true : undefined, mayorClassic, gangsterEnabled: mayorClassic && action.gangsterEnabled === true ? true : undefined,
+        financeEnabled: mayorClassic && action.financeEnabled === true ? true : undefined, rulesEdition: mayorClassic ? 'hasbro-2025' : classic ? action.rulesEdition : undefined, boardSize: initial.boardSize, properties: initial.properties,
         bankHouses: initial.bankHouses, bankHotels: initial.bankHotels }, `The room selected ${action.mode === "classic" ? "Classic · 40 spaces" : action.mode === "mayor" ? "Mayor · City Hall Stories" : "Expanding Indian board"}.`);
     }
+    case "CITY_FUND_PROGRAM":
+    case "CITY_FUND_YOURSELF":
+    case "CITY_REPORT_MAYOR":
     case "CITY_PAY_TAX":
     case "CITY_DEFER_TAX":
     case "CITY_AUDIT":
@@ -2099,6 +2175,8 @@ const reduceCore = (state: GameState, action: GameAction): GameState => {
 };
 
 export const reduceGame = (state:GameState,action:GameAction):GameState => {
+  // A private withdrawal must not advance the public journal or clear a previous notice.
+  if (action.type === "CITY_FUND_YOURSELF") return fundYourself(state, action);
   // An action from a previous auction can arrive after a new auction opens.
   if (action.type === "AUCTION_BID" && action.auctionId !== undefined && action.auctionId !== state.auction?.id) return state;
   if (action.type === "MOVE_RESULT") {

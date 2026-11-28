@@ -10,6 +10,7 @@ import {projectCityState, WHEEL_SECTIONS} from '../src/engine/mayor';
 
 interface SeatConnection { seat?: string }
 const isPrivateTax = (action?: GameAction) => action?.type === "CITY_PAY_TAX" || action?.type === "CITY_DEFER_TAX";
+const privateCityActor = (action?: GameAction) => action?.type === "CITY_FUND_YOURSELF" ? action.playerId : undefined;
 function withCityDraw(action: GameAction | undefined): GameAction | undefined {
   if (action?.type === "GANGSTER_ARREST") return { ...action, die: randomIndex(6) + 1 };
   return action?.type === "CITY_SPIN"
@@ -70,7 +71,7 @@ export class GameRoom extends Server<Env> {
       action = withCityDraw(chooseBotAction(current));
       return action;
     });
-    if(state!==previous)this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined);
+    if(state!==previous)this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
     if(state.notice){console.error('AI decision rejected',state.notice);return;}
     await this.scheduleBot(previous);
   }
@@ -93,7 +94,7 @@ export class GameRoom extends Server<Env> {
       const action = incoming.action;
       const state = await this.room.apply(() => withCityDraw(action), incoming.id);
       if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ seat: action.player.id });
-      this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined);
+      this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
       await this.scheduleBot(previous);
     } catch (error) {
       console.error("Room checkpoint failed", error);
@@ -101,13 +102,13 @@ export class GameRoom extends Server<Env> {
     }
   }
 
-  private publishState(state: GameState, senderId?: string, ackId?: string, privatePrevious?: GameState) {
+  private publishState(state: GameState, senderId?: string, ackId?: string, privatePrevious?: GameState, privateActor?: string) {
     if (!state.mayor) {
       this.broadcast(JSON.stringify({ type: "state", state, ackId } satisfies ServerMessage));
       return;
     }
     for (const link of this.getConnections<SeatConnection>()) {
-      if (link.readyState !== 1) continue;
+      if (link.readyState !== 1 || privateActor && link.id !== senderId && link.state?.seat !== privateActor) continue;
       const seat = link.state?.seat;
       const view = projectCityState(state, seat);
       if (link.id !== senderId && privatePrevious &&

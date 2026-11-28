@@ -5,7 +5,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { capturedBy } from "../engine/gangster";
 import { permitPauseActive } from "../engine/mayor";
-import { CITY_POLICY_OVERLAP_COLOR, cityTileEffect, PERMIT_PAUSE_COLOR } from "./palette";
+import { CAPTURED_DEED_COLOR, CAPTURED_RELIEF_COLOR, CITY_POLICY_OVERLAP_COLOR, cityTileEffect, PERMIT_PAUSE_COLOR } from "./palette";
 import type { CityTileEffect } from "./palette";
 import { getBoard } from "../engine/board";
 import type { GameState } from "../engine/types";
@@ -124,6 +124,7 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
       const permitIds = board.filter(tile => permitPauseActive(state, tile)).map(tile => tile.position);
       const paused = new Set(permitIds);
       const captureIds = state.gangster?.wanted ? Object.keys(state.gangster.wanted.captures).map(Number).filter(id => capturedBy(state,id)) : [];
+      const captured = new Set(captureIds);
       const key = JSON.stringify([state.properties, reliefGroup, permitIds, captureIds]);
       if (key === propertyKey) return;
       propertyKey = key;
@@ -131,14 +132,15 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
       clearDecorations();
       board.forEach((tile) => {
         const prop = state.properties[tile.position];
-        const effect = cityTileEffect(paused.has(tile.position), tile.kind === "property" && tile.group === reliefGroup);
+        const effect = cityTileEffect(paused.has(tile.position), tile.kind === "property" && tile.group === reliefGroup, captured.has(tile.position));
         if (effect) effects.set(tile.position, effect);
-        const color = effect === "city-policy-overlap" ? CITY_POLICY_OVERLAP_COLOR
+        const color = effect === "gangster-capture" ? CAPTURED_DEED_COLOR : effect === "gangster-rent-relief" ? CAPTURED_RELIEF_COLOR
+          : effect === "city-policy-overlap" ? CITY_POLICY_OVERLAP_COLOR
           : effect === "permit-pause" ? PERMIT_PAUSE_COLOR
           : effect === "rent-relief" ? "#3b8ef3" : prop?.mortgaged ? "#d75b62" : "#b2d0ac";
         tiles.setColorAt(tile.position, new THREE.Color(color));
       });
-      labels.setCityEffects(effects, new Set(captureIds));
+      labels.setCityEffects(effects);
       if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
       const houses: THREE.Matrix4[] = [], hotels: THREE.Matrix4[] = [];
       for (const [positionString, property] of Object.entries(state.properties)) {
@@ -146,7 +148,8 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
         const position = Number(positionString), point = tilePoint(position, state.boardSize);
         const owner = state.players.find((player) => player.id === property.ownerId);
         const effect = effects.get(position);
-        const markerColor = captureIds.includes(position) ? "#b72f4c" : effect === "city-policy-overlap" ? "#777"
+        const markerColor = effect === "gangster-capture" ? CAPTURED_DEED_COLOR : effect === "gangster-rent-relief" ? CAPTURED_RELIEF_COLOR
+          : effect === "city-policy-overlap" ? "#777"
           : effect === "permit-pause" ? "#7936af"
           : effect === "rent-relief" ? "#1d6fe0" : property.mortgaged ? "#c92d3e" : owner?.color ?? "#999999";
         const marker = new THREE.Mesh(new THREE.BoxGeometry(.86, .025, .09), new THREE.MeshBasicMaterial({ color: markerColor }));

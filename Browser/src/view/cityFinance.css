@@ -1,0 +1,17 @@
+.city-finance-panel { display: grid; gap: 10px; min-width: 0; }
+.city-finance-panel :is(h3,h4,p) { margin: 0; }
+.city-finance-panel p { line-height: 1.45; }
+.city-finance-programs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.city-finance-program, .city-finance-private, .city-finance-report { display: grid; gap: 8px; padding: 10px; border: 1px solid #bdcbaa; border-radius: 10px; background: #f5f7eb; }
+.city-finance-private { border-color: #cca091; background: #fff1e5; }
+.city-finance-program small { display: block; margin-top: 3px; }
+.city-finance-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+.city-finance-panel label { display: grid; flex: 1 1 130px; gap: 3px; min-width: 0; font-size: 12px; font-weight: 700; }
+.city-finance-panel :is(input,select,button) { min-height: 44px; border: 1px solid #91ad90; border-radius: 8px; padding: 6px 9px; }
+.city-finance-panel :is(input,select) { width: 100%; color: #244a38; background: #fffdf6; font-size: 16px; }
+.city-finance-panel button { background: #dcebd6; color: #244a38; font-weight: 800; }
+.city-finance-private button { border-color: #b67c69; background: #f6ddcf; color: #6f2d36; }
+.city-finance-panel button:disabled { opacity: .55; }
+.city-price-note { color: #235f41; font-weight: 800; }
+.sale-actions .city-price-note { padding: 4px 8px; border-radius: 6px; background: #e0f0db; }
+@media(max-width: 480px) { .city-finance-programs { grid-template-columns: 1fr; } }

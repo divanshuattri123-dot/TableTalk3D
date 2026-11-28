@@ -4,7 +4,7 @@ import { assetUrl } from "../assets";
 import type { GameAsset } from "../assets";
 import { isPurchasableTile, isStreetTile } from "../engine/board";
 import type { Tile } from "../engine/types";
-import { CITY_POLICY_OVERLAP_COLOR, GROUP_COLORS, PERMIT_PAUSE_COLOR } from "./palette";
+import { CAPTURED_DEED_COLOR, CAPTURED_RELIEF_COLOR, CITY_POLICY_OVERLAP_COLOR, GROUP_COLORS, PERMIT_PAUSE_COLOR } from "./palette";
 import type { CityTileEffect } from "./palette";
 import { tileLayout } from "./layout";
 import { formatRupees } from "../engine/currency";
@@ -18,7 +18,6 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
   map.anisotropy = 4;
   let alive = true;
   let cityEffects = new Map<number, CityTileEffect>();
-  let captured = new Set<number>();
   const paintDeed = new Map<number, () => void>();
   const images = new Map<string, Promise<HTMLImageElement>>();
   const icon = (name: string) => {
@@ -40,7 +39,9 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
       const w = logicalWidth, h = logicalHeight, cx = w / 2;
       const effect = cityEffects.get(tile.position);
       const overlap = effect === "city-policy-overlap";
-      ctx.fillStyle = overlap ? CITY_POLICY_OVERLAP_COLOR : effect === "permit-pause" ? "#e4cdf7" : effect === "rent-relief" ? "#bfe0ff" : "#f8f1df";
+      const captureColor = effect === "gangster-capture" ? CAPTURED_DEED_COLOR : effect === "gangster-rent-relief" ? CAPTURED_RELIEF_COLOR : undefined;
+      const lightText = overlap || Boolean(captureColor);
+      ctx.fillStyle = captureColor ?? (overlap ? CITY_POLICY_OVERLAP_COLOR : effect === "permit-pause" ? "#e4cdf7" : effect === "rent-relief" ? "#bfe0ff" : "#f8f1df");
       ctx.fillRect(0, 0, w, h);
       ctx.strokeStyle = overlap ? "#777" : "#1d3941"; ctx.lineWidth = 3; ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
       ctx.strokeStyle = overlap ? "#444" : "rgba(114,83,44,.23)"; ctx.lineWidth = 1; ctx.strokeRect(7, 7, w - 14, h - 14);
@@ -53,7 +54,7 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
         else if (layout.quarter === 2) ctx.fillRect(2, h - strip - 2, w - 4, strip);
         else ctx.fillRect(2, 2, strip, h - 4);
       }
-      ctx.textAlign = "center"; ctx.fillStyle = overlap ? "#fff" : "#182f38";
+      ctx.textAlign = "center"; ctx.fillStyle = lightText ? "#fff" : "#182f38";
       const name = tile.boardLabel ?? tile.name.replace(" / Just Visiting", "");
       if (tile.kind === "go") {
         ctx.font = "900 88px Trebuchet MS"; ctx.fillStyle = "#dd453d"; ctx.fillText("GO", cx, h * .53);
@@ -64,7 +65,7 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
         const iw = imageSize * Math.min(1, ratio), ih = imageSize * Math.min(1, 1 / ratio);
         ctx.drawImage(image, cx - iw / 2, h * .53 - ih / 2, iw, ih);
         ctx.font = "900 25px Trebuchet MS"; ctx.fillText(name.toUpperCase(), cx, 34, w - 16);
-        if (tile.region) { ctx.fillStyle = overlap ? "#eee" : "#66776f"; ctx.font = "700 18px Segoe UI"; ctx.fillText(tile.region.split(" · ")[0].toUpperCase(), cx, h * .8, w - 20); }
+        if (tile.region) { ctx.fillStyle = lightText ? "#eee" : "#66776f"; ctx.font = "700 18px Segoe UI"; ctx.fillText(tile.region.split(" · ")[0].toUpperCase(), cx, h * .8, w - 20); }
       } else {
         ctx.font = "900 31px Trebuchet MS";
         const words = name.toUpperCase().split(" "), lines: string[] = []; let line = "";
@@ -72,16 +73,12 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
         if (line) lines.push(line);
         const top = isStreetTile(tile) ? h * .39 : h * .3;
         lines.slice(0, 3).forEach((text, index) => ctx.fillText(text, cx, top + index * 33, w - 28));
-        if (tile.region) { ctx.fillStyle = overlap ? "#eee" : "#66776f"; ctx.font = "700 19px Segoe UI"; ctx.fillText(tile.region.split(" · ")[0].toUpperCase(), cx, h * .76, w - 20); ctx.fillStyle = "#182f38"; }
+        if (tile.region) { ctx.fillStyle = lightText ? "#eee" : "#66776f"; ctx.font = "700 19px Segoe UI"; ctx.fillText(tile.region.split(" · ")[0].toUpperCase(), cx, h * .76, w - 20); ctx.fillStyle = lightText ? "#fff" : "#182f38"; }
         if (!isPurchasableTile(tile)) { ctx.font = "900 75px Trebuchet MS"; ctx.fillText(tile.kind === "chance" ? "?" : tile.kind === "community" ? "✦" : tile.kind === "tax" ? "₹" : "", cx, h * .77); }
       }
       if (isPurchasableTile(tile) || tile.kind === "tax") {
-        ctx.fillStyle = overlap ? "#fff" : "#173536"; ctx.font = "900 31px Segoe UI";
+        ctx.fillStyle = lightText ? "#fff" : "#173536"; ctx.font = "900 31px Segoe UI";
         ctx.fillText(formatRupees(isPurchasableTile(tile) ? tile.price : tile.kind === "tax" ? tile.amount : 0), cx, h - (layout.quarter === 2 && isStreetTile(tile) ? 54 : 18), w - 20);
-      }
-      if (captured.has(tile.position)) {
-        ctx.strokeStyle = "#b72f4c"; ctx.lineWidth = 7;
-        ctx.strokeRect(4, 4, w - 8, h - 8);
       }
       ctx.restore(); map.needsUpdate = true;
     };
@@ -98,12 +95,11 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, toneMapped: false }));
   return {
     mesh,
-    setCityEffects(effects: Map<number, CityTileEffect>, captureIds: Set<number>) {
-      const previous = cityEffects, previousCaptures = captured;
+    setCityEffects(effects: Map<number, CityTileEffect>) {
+      const previous = cityEffects;
       cityEffects = effects;
-      captured = captureIds;
-      for (const id of new Set([...previous.keys(), ...effects.keys(), ...previousCaptures, ...captured])) {
-        if (previous.get(id) !== effects.get(id) || previousCaptures.has(id) !== captured.has(id)) paintDeed.get(id)?.();
+      for (const id of new Set([...previous.keys(), ...effects.keys()])) {
+        if (previous.get(id) !== effects.get(id)) paintDeed.get(id)?.();
       }
     },
     stop: () => { alive = false; }

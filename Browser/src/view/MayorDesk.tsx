@@ -18,6 +18,9 @@ import { FORT_SPIN_MS } from "./wheelTiming";
 import MayorOffice from "./MayorOffice";
 import { CityLoanAccount, cityLoanDeadline } from "./CityLoans";
 import { GangsterPanel } from "./GangsterPanel";
+import { CityFinancePanel } from "./CityFinance";
+import { availableCityFunds } from "../engine/cityFinance";
+import "./cityFinance.css";
 import { canBecomeGangster } from "../engine/gangster";
 import "./mayor.css";
 
@@ -102,8 +105,10 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
         {loansOnly && desk.office ? <MayorOffice key={desk.term} game={game} localId={localId} loansOnly available={false} loanAvailable={officeLoanAvailable} jailAvailable={false} sendAction={sendAction} /> : <>
         <div className="city-summary">
           <div><span>IN OFFICE · TERM {desk.term}</span><b>{mayor?.name ?? "Mayor’s office vacant"}{office ? " (you)" : ""}</b></div>
-          <div><span>ROUND {desk.round} · CITY FUNDS</span><b>{money(desk.treasury)}</b></div>
+          <div><span>ROUND {desk.round} · {desk.finance && !office ? "DISCOUNT BUDGETS" : "CITY FUNDS"}</span>
+            <b>{money(desk.finance && !office ? desk.finance.budgets.deeds + desk.finance.budgets.buildings : availableCityFunds(game))}</b></div>
         </div>
+        <CityFinancePanel game={game} localId={localId} available={stable} sendAction={sendAction} />
         <GangsterPanel game={game} localId={localId} available={available} sendAction={sendAction} onClose={onClose} />
         {mayor && <p className="city-status"><b>Mayor Perks · {mayor.name}</b> · +₹100 stipend · 0% rent tax · {desk.office ? "₹75 Express · Repeatable audits" : "Free Express · " + MAX_AUDITS_PER_TERM + " warrants"} · Instant decrees</p>}
         {speaker && <p className="city-status"><b>Council Speaker · {localName(speaker)}{speaker === localId ? " (you)" : ""}</b>

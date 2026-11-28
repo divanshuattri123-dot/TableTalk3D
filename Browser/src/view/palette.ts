@@ -3,9 +3,12 @@ import type { ColorGroup } from "../engine/types";
 export const PERMIT_PAUSE_COLOR = "#a86ed6";
 export const CITY_POLICY_OVERLAP_COLOR = "#141414";
 
-export type CityTileEffect = "permit-pause" | "rent-relief" | "city-policy-overlap";
+export const CAPTURED_DEED_COLOR = "#166b42";
+export const CAPTURED_RELIEF_COLOR = "#81502c";
+export type CityTileEffect = "permit-pause" | "rent-relief" | "city-policy-overlap" | "gangster-capture" | "gangster-rent-relief";
 
-export function cityTileEffect(paused: boolean, relieved: boolean): CityTileEffect | undefined {
+export function cityTileEffect(paused: boolean, relieved: boolean, captured = false): CityTileEffect | undefined {
+  if (captured) return relieved ? "gangster-rent-relief" : "gangster-capture";
   if (paused && relieved) return "city-policy-overlap";
   if (paused) return "permit-pause";
   if (relieved) return "rent-relief";
