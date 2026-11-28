@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, reduceGame } from "./reducer";
-import { advanceCityRound, mayorCanGrantLoan, newTerm, projectCityState } from "./mayor";
+import { advanceCityRound, cityAuctionBacking, mayorCanGrantLoan, newTerm, projectCityState } from "./mayor";
 import { availableCityFunds, cityPrice, nextMayorFine } from "./cityFinance";
 import { cityTileEffect } from "../view/palette";
 import type { GameAction, GameState, Player } from "./types";
@@ -84,6 +84,17 @@ describe("City Hall funds",()=>{
     const refund=budget(s,"deeds",0);
     expect(refund.mayor?.treasury).toBe(290);
     expect(refund.mayor?.finance?.budgets.deeds).toBe(0);
+  });
+
+  it("keeps publicly promised auction backing steady through a private withdrawal", () => {
+    let s=player(room(),"a",{cash:380});
+    s=apply(s,{type:"CITY_PROPOSE",playerId:"a",term:1,policy:"credit"});
+    expect(availableCityFunds(s)).toBe(200);
+    s=draw(s,200);
+    expect(availableCityFunds(s)).toBe(0);
+    s={...s,phase:"awaitingAuction",auction:{id:1,propertyId:6,landingPlayerId:"a",currentBid:0,
+      eligiblePlayerIds:["a","b"],passedPlayerIds:[]}};
+    expect(cityAuctionBacking(s)).toEqual({limit:200,playerIds:["a"]});
   });
 
   it("keeps the non-actor and spectator snapshots identical after private spending, including the journal index",()=>{

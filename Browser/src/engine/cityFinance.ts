@@ -4,6 +4,7 @@ import type { GameState } from "./types";
 export type FinanceProgram = "deeds" | "buildings";
 export const FINANCE_DISCOUNTS: Record<FinanceProgram, number> = { deeds: 30, buildings: 50 };
 export const FALSE_REPORT_FINE = 200;
+export const AUCTION_FUNDING = 200;
 
 export interface CityFinance {
   budgets: Record<FinanceProgram, number>;
@@ -23,11 +24,15 @@ export const newCityFinance = (mayorId: string): CityFinance => ({
   budgets: { deeds: 0, buildings: 0 }, mayors: [mayorId], reported: {}, convictions: {}, diverted: {}
 });
 
+export const proposedAuctionFunds = (state: GameState) =>
+  state.mayor?.finance && state.mayor.policy?.kind === "credit" && !state.mayor.policy.used ? AUCTION_FUNDING : 0;
+
 export function availableCityFunds(state: GameState) {
   const desk = state.mayor;
   if (!desk) return 0;
   // Emergency loans and private spending must leave funds already promised to bidders in place.
-  const reserved = desk.finance ? (state.auction?.cityBacking?.limit ?? 0) + (state.suspendedAuction?.cityBacking?.limit ?? 0) : 0;
+  const reserved = desk.finance ? proposedAuctionFunds(state) +
+    (state.auction?.cityBacking?.limit ?? 0) + (state.suspendedAuction?.cityBacking?.limit ?? 0) : 0;
   return Math.max(0, roundRupees(desk.treasury - reserved));
 }
 

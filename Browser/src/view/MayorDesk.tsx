@@ -30,7 +30,7 @@ const projectDetails: Record<CityPolicy, string> = {
   loans: "Instant: Players with ₹1,000 or less (and the Mayor at any cash) can borrow ₹200 from City Funds on their turn and repay ₹225.",
   transit: "Instant: One free Express ride per player while City Funds has ₹75 (Mayors always ride Express free).",
   wealth: "Collects 20% above ₹1,500 (capped at ₹300) right now from a player holding ≥ ₹2,000 and over half the table’s cash.",
-  credit: "Instant: The next eligible deed auction backs cash-light bidders (≤ ₹400) with up to ₹200 at 12.5% interest.",
+  credit: "The next eligible deed auction backs cash-light bidders (≤ ₹400) with up to ₹200 at 12.5% interest. In rooms with City Funds budgets, the full ₹200 is reserved when the decree starts.",
   "rent-relief": `Cuts rent in one district by ${RENT_RELIEF_PERCENT}% with no cap. Its tiles turn blue, or black where Permit Pause also applies.`,
   permits: "Instant: Freezes rival construction in one district while the Mayor remains free to build."
 };

@@ -2,7 +2,7 @@ import { classicPosition, colorGroupTiles, getBoard, railroadPositions } from ".
 import { usesCityDecrees } from "./rules";
 import { roundRupees } from "./currency";
 import { isWanted, updateGangsterQualification } from "./gangster";
-import { availableCityFunds } from "./cityFinance";
+import { AUCTION_FUNDING, availableCityFunds, proposedAuctionFunds } from "./cityFinance";
 import type { CityFinance, FinanceAction } from "./cityFinance";
 import type { AuctionState, ColorGroup, GameState, Player, Tile } from "./types";
 
@@ -361,7 +361,8 @@ export function cityPolicyAvailable(state: GameState, kind: CityPolicy, district
     return colorGroupTiles(district!, state.boardSize).length > 0;
   }
   if (district !== undefined) return false;
-  return kind === "wealth" ? (!!desk.office || !desk.reserveLevyUsed) && !!reserveLevy(state) : desk.treasury > 0;
+  if (kind === "wealth") return (!!desk.office || !desk.reserveLevyUsed) && !!reserveLevy(state);
+  return desk.finance ? availableCityFunds(state) + proposedAuctionFunds(state) >= AUCTION_FUNDING : desk.treasury > 0;
 }
 
 export const rentReliefActive = (state: GameState, tile: Tile) =>
@@ -435,10 +436,11 @@ export const permitPaused = (state: GameState, district: ColorGroup, playerId?: 
 export function cityAuctionBacking(state: GameState) {
   const desk = state.mayor, auction = state.auction;
   if (!desk || !auction || auction.seizedFromId || auction.kind === "house" || auction.kind === "hotel" ||
-      desk.policy?.kind !== "credit" || desk.policy.used || availableCityFunds(state) <= 0) return;
-  const limit = Math.min(availableCityFunds(state), LOAN_AMOUNT);
+      desk.policy?.kind !== "credit" || desk.policy.used) return;
+  const limit = desk.finance ? proposedAuctionFunds(state) : Math.min(availableCityFunds(state), LOAN_AMOUNT);
+  if (limit <= 0 || limit > desk.treasury) return;
   const playerIds = state.players.filter(player => auction.eligiblePlayerIds.includes(player.id) &&
-    !player.bankrupt && player.cash >= 0 && player.cash + maskedTaxPaid(desk.seats[player.id]) <= AUCTION_CREDIT_CASH_LIMIT &&
+    !player.bankrupt && player.cash >= 0 && cityPublicCash(state,player) <= AUCTION_CREDIT_CASH_LIMIT &&
     (desk.office ? desk.seats[player.id]?.loanDue === undefined : !desk.seats[player.id]?.borrowed)).map(p => p.id);
   if (playerIds.length) return { limit, playerIds };
 }
