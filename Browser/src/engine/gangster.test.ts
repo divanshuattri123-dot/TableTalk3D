@@ -72,6 +72,10 @@ describe("Gangster comeback",()=>{
     expect(next.gangster?.used).toEqual(["c"]);
     const taxClean=updateGangsterQualification(s,player=>cityPublicCash(s,player));
     expect(taxClean.gangster?.qualifying.c).toBe(2);
+    const under500=advanceCityRound(deed(deed(cash(room(),"c",{cash:379}),1,"c"),3,"c"));
+    expect(under500.gangster?.qualifying.c).toBe(1);
+    const exact500=advanceCityRound(deed(deed(cash(room(),"c",{cash:380}),1,"c"),3,"c"));
+    expect(exact500.gangster?.qualifying.c).toBeUndefined();
   });
 
   it("holds three captured deeds under the two-round cooldown and receives an entire hotel rent without tax",()=>{

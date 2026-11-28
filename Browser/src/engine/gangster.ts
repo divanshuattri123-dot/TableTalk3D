@@ -1,6 +1,7 @@
 import { getBoard, getPurchasableTile, isPurchasableTile } from "./board";
 import type { GameState, Player } from "./types";
 
+export const GANGSTER_WORTH_LIMIT = 500;
 export const DEMAND_LIMIT = 150;
 export const ARREST_FINE = 550;
 export const MISSED_ARREST_COST = 100;
@@ -61,7 +62,7 @@ export function updateGangsterQualification(state: GameState, cash: (player: Pla
   });
   const qualifying: GangsterState["qualifying"] = {};
   for (const entry of portfolio) {
-    if (entry.cash <= 300 && entry.count <= 2 && portfolio.every(other => other.id === entry.id || other.worth > entry.worth)) {
+    if (entry.worth < GANGSTER_WORTH_LIMIT && entry.count <= 2 && portfolio.every(other => other.id === entry.id || other.worth > entry.worth)) {
       qualifying[entry.id] = Math.min(2, (gang.qualifying[entry.id] ?? 0) + 1);
     }
   }
