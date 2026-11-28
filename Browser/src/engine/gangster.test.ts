@@ -76,6 +76,11 @@ describe("Gangster comeback",()=>{
     expect(under500.gangster?.qualifying.c).toBe(1);
     const exact500=advanceCityRound(deed(deed(cash(room(),"c",{cash:380}),1,"c"),3,"c"));
     expect(exact500.gangster?.qualifying.c).toBeUndefined();
+    let fiveDeeds=cash(room(),"c",{cash:100});
+    for(const id of [1,3,6,8,9]) fiveDeeds={...fiveDeeds,properties:{...fiveDeeds.properties,[id]:{ownerId:"c",houses:0,mortgaged:true}}};
+    expect(advanceCityRound(fiveDeeds).gangster?.qualifying.c).toBe(1);
+    const sixDeeds={...fiveDeeds,properties:{...fiveDeeds.properties,11:{ownerId:"c",houses:0 as const,mortgaged:true}}};
+    expect(advanceCityRound(sixDeeds).gangster?.qualifying.c).toBeUndefined();
   });
 
   it("holds three captured deeds under the two-round cooldown and receives an entire hotel rent without tax",()=>{
