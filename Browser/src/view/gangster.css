@@ -1,0 +1,34 @@
+.gangster-panel { display: grid; gap: 8px; padding: 12px; border: 1px solid #b78785; border-radius: 10px; background: #fff4ea; color: #512d35; }
+.gangster-panel p { margin: 0; font-size: 13px; line-height: 1.4; }
+.gangster-heading, .gangster-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gangster-heading { justify-content: space-between; }
+.gangster-heading h3 { margin: 0; }
+.gangster-heading > span { font-size: 12px; font-weight: 700; }
+.gangster-panel button, .gangster-choice input, .gangster-choice select { min-height: 44px; padding: 6px 9px; border: 1px solid #b78785; border-radius: 8px; background: #fffafa; color: #512d35; font: inherit; }
+.gangster-panel button { font-weight: 700; cursor: pointer; }
+.gangster-panel button:disabled { opacity: .58; cursor: default; }
+.gangster-choice { display: grid; gap: 7px; min-width: 0; }
+.gangster-choice label { display: grid; gap: 3px; font-size: 12px; font-weight: 700; min-width: 0; }
+.gangster-choice input, .gangster-choice select { width: 100%; font-size: 16px; }
+.gangster-arrest-result { display: flex; align-items: center; gap: 10px; color: #512d35; }
+.gangster-arrest-result small { display: block; line-height: 1.35; }
+.arrest-die { flex: 0 0 46px; text-align: center; font: 42px/1 "Segoe UI Symbol", sans-serif; transform-origin: center; animation: arrest-die-roll .65s cubic-bezier(.2,.75,.28,1) both; }
+.gangster-announcement { position: fixed; z-index: 26; top: max(112px, calc(env(safe-area-inset-top) + 96px)); left: max(10px, env(safe-area-inset-left)); max-width: min(272px, 40vw); padding: 10px; border: 1px solid #b78785; border-radius: 12px; background: #fff4eaf5; box-shadow: 0 4px 16px #23322c43; pointer-events: none; animation: gangster-appear .23s ease-out both; }
+.gangster-captured { box-shadow: inset 0 0 0 2px #b72f4c; }
+.gangster-captured:not([hidden]) { animation: capture-highlight .85s ease-out both; }
+.screen-tile-label.gangster-captured { outline: 2px solid #b72f4c; outline-offset: -2px; }
+.live-seats .seat-wanted { color: #a62443; font-weight: 900; }
+@keyframes arrest-die-roll {
+  0% { opacity: 0; transform: perspective(190px) rotateX(-140deg) rotateZ(-105deg) translateY(-8px) scale(.7); }
+  70% { opacity: 1; transform: perspective(190px) rotateX(16deg) rotateZ(9deg); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes gangster-appear { from { opacity: 0; translate: 0 -8px; } to { opacity: 1; translate: 0 0; } }
+@keyframes capture-highlight { 0% { filter: brightness(1.4); } 100% { filter: none; } }
+@media (orientation: landscape) and (max-height: 600px) {
+  .gangster-announcement { top: max(62px, calc(env(safe-area-inset-top) + 52px)); max-width: min(220px, 32vw); padding: 6px; font-size: 11px; }
+  .arrest-die { flex-basis: 34px; font-size: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrest-die, .gangster-announcement, .gangster-captured:not([hidden]) { animation: none; }
+}

@@ -1,3 +1,4 @@
+import { newGangsterState, reconcileGangster } from "./gangster";
 import {
   cityText,
   getBoard,
@@ -728,7 +729,8 @@ const handleStart = (state: GameState, action: Extract<GameAction, { type: "STAR
     }, action);
     if (next.notice) return reject(state, next.notice);
     if (state.mode !== "mayor") return next;
-    const city = { ...next, mayor: startCity(next.players, action.firstPlayerId, state.mayorOffice, state.mayorClassic) };
+    const city = { ...next, mayor: startCity(next.players, action.firstPlayerId, state.mayorOffice, state.mayorClassic),
+      ...(state.mayorClassic && state.gangsterEnabled ? { gangster: newGangsterState() } : {}) };
     return city;
   }
   return addEvent(
@@ -1632,7 +1634,7 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
     }
     case "CITY_RELEASE_JAIL": {
       if (!office) return reject(state, "Only the sitting Mayor can release a player from Jail.");
-      const released = withPlayer(state, action.targetId, target => ({ ...target, inJail: false, jailTurns: 0 }));
+      const released = withPlayer(state, action.targetId, target => ({ ...target, inJail: false, jailTurns: 0, gangsterJail: undefined }));
       const phase = state.phase === "awaitingJailPayment" ? "awaitingMove" : state.phase;
       const lastRoll = phase === "awaitingEndTurn" && released.lastRoll?.playerId === action.targetId
         ? { ...released.lastRoll, grantsExtraRoll: false }
@@ -1818,7 +1820,7 @@ function afterCityAction(before: GameState, state: GameState): GameState {
       next = civicEvent(next, `${CITY_POLICIES[droppedPolicy.kind]} ended after the Mayor went bankrupt.`, "policy");
     }
   }
-  if (before.mayor?.term !== desk.term) {
+  if (before.mayor?.term !== desk.term && desk.mayorId) {
     if (!usesCityDecrees(next)) {
       next = civicEvent(next, playerName(next, desk.mayorId) + " took office as Mayor.", "office", { playerId: desk.mayorId });
     } else {
@@ -1896,7 +1898,7 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
       const mayorClassic = action.mode === "mayor" && action.mayorClassic === true ? true : undefined;
       const classic = usesClassicRules({ mode: action.mode, mayorClassic });
       const initial = createInitialState(state.roomCode, classic ? 40 : boardSizeForPlayers(state.players.length));
-      return addEvent({ ...state, mode: action.mode, mayorOffice: action.mode === "mayor" && (mayorClassic || action.mayorOffice === true) ? true : undefined, mayorClassic, rulesEdition: mayorClassic ? 'hasbro-2025' : classic ? action.rulesEdition : undefined, boardSize: initial.boardSize, properties: initial.properties,
+      return addEvent({ ...state, mode: action.mode, mayorOffice: action.mode === "mayor" && (mayorClassic || action.mayorOffice === true) ? true : undefined, mayorClassic, gangsterEnabled: mayorClassic && action.gangsterEnabled === true ? true : undefined, rulesEdition: mayorClassic ? 'hasbro-2025' : classic ? action.rulesEdition : undefined, boardSize: initial.boardSize, properties: initial.properties,
         bankHouses: initial.bankHouses, bankHotels: initial.bankHotels }, `The room selected ${action.mode === "classic" ? "Classic · 40 spaces" : action.mode === "mayor" ? "Mayor · City Hall Stories" : "Expanding Indian board"}.`);
     }
     case "CITY_PAY_TAX":
@@ -1918,6 +1920,14 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
     case "CITY_SPIN":
     case "CITY_SCRATCH":
       return handleCityAction(state, action);
+    case "GANGSTER_ACTIVATE":
+    case "GANGSTER_TRAVEL":
+    case "GANGSTER_DEMAND":
+    case "GANGSTER_REPLY":
+    case "GANGSTER_CAPTURE":
+    case "GANGSTER_WARRANT":
+    case "GANGSTER_ARREST":
+      return reject(state, "Gangster actions are available in new Mayor rooms.");
     case "RESOLVE_MORTGAGES": return reject(state, "Mortgage-transfer decisions belong to Classic mode.");
     case "CLAIM_RENT": return reject(state, "Rent claims belong to Hasbro 2025 Classic games.");
     case "JOIN":
@@ -2017,7 +2027,12 @@ function reduceMayorClassic(state: GameState, action: GameAction): GameState {
   if (next.mayor?.pendingRoundAdvance && !next.debts?.length && !next.auction && !next.bankAuctionQueue?.length && !next.mortgageTransfers?.length) {
     next = advanceCityRound(next);
   }
-  return afterCityAction(state, next);
+  next = afterCityAction(state, next);
+  if (next.gangster?.wanted) {
+    next = { ...next, gangster: structuredClone(next.gangster) };
+    reconcileGangster(next);
+  }
+  return next;
 }
 
 const reduceCore = (state: GameState, action: GameAction): GameState => {

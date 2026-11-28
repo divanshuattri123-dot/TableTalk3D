@@ -1,5 +1,11 @@
-import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, isPurchasableTile, railroadPositions, utilityPositions } from "./board";
+import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, getTile, isPurchasableTile, railroadPositions, utilityPositions } from "./board";
 import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
+import {
+  ARREST_FINE, DEMAND_LIMIT, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canCapture, canDemand, canGangsterTravel,
+  capturedBy, gangsterDeeds, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
+  reconcileGangster, validGangsterDemand, warrantVoters
+} from "./gangster";
+import type { GangsterAction } from "./gangster";
 import { formatRupees as money, roundRupees as cents } from "./currency";
 import {
   applyCityLoanPayment, auctionCredit, bookCityLoan, cityAuctionBacking, cityHasSeizedDeeds, cityLoanBalance,
@@ -23,14 +29,16 @@ const ownedLevels = (s: GameState, tile: StreetTile, id: string) => ownedGroup(s
 const fullSet = (s: GameState, id: string, tile: StreetTile) => group(tile).every(t => s.properties[t.position]!.ownerId === id && !s.properties[t.position]!.mortgaged);
 const live = (s: GameState) => s.players.filter(p => !p.bankrupt);
 const buildingValue = (s: GameState, tile: StreetTile) => (s.properties[tile.position]!.buildingCosts ?? Array(s.properties[tile.position]!.houses).fill(tile.houseCost)).reduce((n,cost)=>n+cost,0);
+const capturedGroup = (s: GameState, tile: StreetTile, id: string) =>
+  ownedGroup(s, tile, id).some(member => capturedBy(s, member.position));
 const normalPhases = ["awaitingRoll", "awaitingEndTurn", "awaitingBuy", "awaitingJailPayment", "awaitingUtilityRoll", "awaitingAuction"];
 
 export const classicSpendableCash = (s: GameState, id: string) => cents((owner(s, id)?.cash ?? 0) -
   [s.auction, s.suspendedAuction].reduce((n, a) => n + (a?.highestBidderId === id ? a.currentBid : 0), 0));
 export const classicLiquidationValue = (s: GameState, id: string) => getBoard(s.boardSize).reduce((n, tile) => {
   const p = s.properties[tile.position];
-  return !isPurchasableTile(tile) || p?.ownerId !== id || citySeizedOwner(s, tile.position) ? n : n + (p.mortgaged ? 0 : tile.mortgageValue) +
-    (tile.kind === "property" ? buildingValue(s,tile) / 2 : 0);
+  return !isPurchasableTile(tile) || p?.ownerId !== id || citySeizedOwner(s, tile.position) || capturedBy(s, tile.position) ? n : n + (p.mortgaged ? 0 : tile.mortgageValue) +
+    (tile.kind === "property" && !capturedGroup(s, tile, id) ? buildingValue(s,tile) / 2 : 0);
 }, owner(s, id)?.cash ?? 0);
 export const canClassicManage = (s: GameState, id: string) => Boolean(owner(s, id) && !owner(s, id).bankrupt &&
   (s.phase === "awaitingDebt" ? s.debts?.[0]?.playerId === id : normalPhases.includes(s.phase)));
@@ -43,7 +51,7 @@ export const classicBuildingGroupLocked = (s: GameState, propertyId: number, id:
 };
 export const canClassicTradeProperty = (s: GameState, propertyId: number, id: string) => {
   const tile = getPurchasableTile(propertyId, 40), p = s.properties[propertyId];
-  if (!tile || p?.ownerId !== id || citySeizedOwner(s, propertyId) || p.houses || tile.kind === "property" && ownedLevels(s, tile, id).some(Boolean)) return false;
+  if (!tile || p?.ownerId !== id || citySeizedOwner(s, propertyId) || capturedBy(s, propertyId) || p.houses || tile.kind === "property" && ownedLevels(s, tile, id).some(Boolean)) return false;
   if (s.mortgageTransfers?.some(t => t.propertyIds.includes(propertyId))) return false;
   return ![s.auction, s.suspendedAuction].some(a => {
     if (!a || a.kind !== "house" && a.kind !== "hotel" || a.highestBidderId !== id) return false;
@@ -54,7 +62,7 @@ export const canClassicTradeProperty = (s: GameState, propertyId: number, id: st
 const buildable = (s: GameState, id: string, propertyId: number, hotel = false) => {
   const tile = BOARD[propertyId], p = s.properties[propertyId];
   return Boolean(tile?.kind === "property" && p?.ownerId === id && !p.mortgaged && fullSet(s, id, tile) &&
-    !citySeizedOwner(s, propertyId) && !propertyPermitLocked(s, propertyId) && !permitPaused(s, tile.group, id) && p.houses === Math.min(...levels(s, tile)) && (hotel ? p.houses === 4 : p.houses < 4));
+    !citySeizedOwner(s, propertyId) && !capturedGroup(s, tile, id) && !propertyPermitLocked(s, propertyId) && !permitPaused(s, tile.group, id) && p.houses === Math.min(...levels(s, tile)) && (hotel ? p.houses === 4 : p.houses < 4));
 };
 
 class Table {
@@ -116,12 +124,13 @@ class Table {
   endLanding() { this.s.phase = "awaitingEndTurn"; this.s.pendingRoll = undefined; }
   chargeRent(payerId: string, ownerId: string, propertyId: number, amount: number) {
     const tile = BOARD[propertyId]!;
-    const relief = rentRelief(this.s, payerId, tile, amount);
-    if (relief) {
+    const cityRelief = rentRelief(this.s, payerId, tile, amount);
+    const relief = Math.max(cityRelief, isWanted(this.s, payerId) ? cents(amount / 2) : 0);
+    if (cityRelief && cityRelief === relief) {
       Object.assign(this.s, updateCitySeat(this.s, payerId, seat => ({ ...seat, rentReliefRound: this.s.mayor!.round })));
-      amount = cents(amount - relief);
       this.event(this.player(payerId).name + " saved " + money(relief) + " with Rent Relief.", "civic", { civic: "policy", playerId: payerId, amount: relief });
     }
+    amount = cents(amount - relief);
     if (this.s.rulesEdition !== "hasbro-2025") {
       this.pay(payerId, ownerId, amount, "rent for " + tile.name, "rent");
       return;
@@ -129,14 +138,17 @@ class Table {
     this.s.rentClaim = { id: this.s.nextEventId, payerId, ownerId, propertyId, amount };
     this.event(`${this.player(ownerId).name} may claim ${money(amount)} rent before the next movement roll.`, 'info', { playerId: ownerId, position: propertyId });
   }
-  move(id: string, to: number, collect: boolean) {
+  move(id: string, to: number, collect: boolean, directMove?: true) {
     const p = this.player(id); p.position = to;
-    this.event(`${p.name} moved to ${BOARD[to]!.name}.`, "turn", { playerId: id, position: to });
+    this.event(`${p.name} moved to ${getTile(to,this.s.boardSize,this.s.city).name}.`, "turn", { playerId: id, position: to, ...(directMove ? { directMove } : {}) });
     if (collect) { Object.assign(this.s, updateCitySeat(this.s, id, seat => ({ ...seat, rodeExpress: undefined }))); this.credit(id, 200); this.event(`${p.name} passed GO and collected ₹200.`, "money", { playerId: id, amount: 200 }); }
   }
-  jail(id: string) {
-    const p = this.player(id); p.position = 10; p.inJail = true; p.jailTurns = 0;
-    this.s.consecutiveDoubles = 0; this.s.pendingRoll = undefined; this.s.phase = "awaitingEndTurn";
+  jail(id: string, gangsterJail?: true) {
+    const p = this.player(id); p.position = 10; p.inJail = true; p.jailTurns = 0; p.gangsterJail = gangsterJail;
+    if (this.s.activePlayerId === id) {
+      if (gangsterJail) this.s.lastRoll = undefined;
+      this.s.consecutiveDoubles = 0; this.s.pendingRoll = undefined; this.s.phase = "awaitingEndTurn";
+    }
     this.event(`${p.name} went to Jail (direct instruction).`, "turn", { playerId: id, position: 10 });
   }
   rent(id: number, total: number) {
@@ -152,16 +164,17 @@ class Table {
     if (isPurchasableTile(tile)) {
       const deed = this.s.properties[p.position]!;
       if (!deed.ownerId) { this.s.phase = "awaitingBuy"; this.s.pendingPurchase = { playerId: id, propertyId: p.position }; return; }
-      if (deed.ownerId === id || deed.mortgaged) { this.endLanding(); return; }
+      const recipient = citySeizedOwner(this.s, p.position) ?? capturedBy(this.s, p.position) ?? deed.ownerId;
+      if (deed.ownerId === id || recipient === id || deed.mortgaged) { this.endLanding(); return; }
       if (tile.kind === "utility") {
-        this.s.pendingUtility = { playerId: id, propertyId: p.position, ownerId: deed.ownerId, multiplier: multiplier ?? (utilityPositions(40).every(i => this.s.properties[i]!.ownerId === deed.ownerId) ? 10 : 4) };
+        this.s.pendingUtility = { playerId: id, propertyId: p.position, ownerId: recipient, multiplier: multiplier ?? (utilityPositions(40).every(i => this.s.properties[i]!.ownerId === deed.ownerId) ? 10 : 4) };
         this.s.phase = "awaitingUtilityRoll"; return;
       }
-      this.chargeRent(id, deed.ownerId, p.position, this.rent(p.position, this.s.lastRoll?.total ?? 0) * (multiplier ?? 1));
+      this.chargeRent(id, recipient, p.position, this.rent(p.position, this.s.lastRoll?.total ?? 0) * (multiplier ?? 1));
       this.endLanding(); return;
     }
     if (tile.kind === "goToJail") { this.jail(id); return; }
-    if (tile.kind === "tax") { this.pay(id, "bank", tile.amount, `for ${tile.name}`); this.endLanding(); return; }
+    if (tile.kind === "tax") { if (!isWanted(this.s, id)) this.pay(id, "bank", tile.amount, `for ${tile.name}`); this.endLanding(); return; }
     if (tile.kind !== "chance" && tile.kind !== "community") { this.endLanding(); return; }
     const deck = tile.kind, cards = this.s.decks![deck], index = cards.shift()!;
     const card = CLASSIC_CARDS[deck][index]!;
@@ -211,7 +224,7 @@ class Table {
     this.event(`${p.name} rolled ${dice.join(" + ")}.`, "turn", { playerId: id });
     if (p.inJail) {
       this.s.consecutiveDoubles = 0;
-      if (doubles) { p.inJail = false; p.jailTurns = 0; this.event(`${p.name} rolled doubles and left Jail.`, "turn", { playerId: id }); }
+      if (doubles) { p.inJail = false; p.jailTurns = 0; p.gangsterJail = undefined; this.event(`${p.name} rolled doubles and left Jail.`, "turn", { playerId: id }); }
       else { p.jailTurns++; this.s.phase = p.jailTurns >= 3 ? "awaitingJailPayment" : "awaitingEndTurn"; this.s.pendingRoll = p.jailTurns >= 3 ? roll : undefined; return; }
     } else {
       this.s.consecutiveDoubles = doubles ? this.s.consecutiveDoubles + 1 : 0;
@@ -369,6 +382,7 @@ class Table {
       this.spend(p.id,tile.houseCost); this.addBuilding(tile.position,tile.houseCost);
       this.event(`${p.name} improved ${tile.name}.`,"money",{playerId:p.id,position:tile.position,amount:tile.houseCost}); return;
     }
+    requireRule(!capturedGroup(this.s, tile, p.id), "A Gangster capture froze improvements in this district.");
     requireRule(d.houses>0,"There are no buildings to sell.");
     if (action.operation==="sellGroup") {
       let value=0;
@@ -384,7 +398,7 @@ class Table {
   }
   mortgage(action: Extract<GameAction,{type:"MORTGAGE"}>) {
     const p=this.manage(action.playerId), tile=getPurchasableTile(action.propertyId,40), d=this.s.properties[action.propertyId];
-    requireRule(tile && d?.ownerId===p.id && !citySeizedOwner(this.s, action.propertyId) && d.mortgaged!==action.mortgage,"That mortgage cannot be changed.");
+    requireRule(tile && d?.ownerId===p.id && !citySeizedOwner(this.s, action.propertyId) && !capturedBy(this.s, action.propertyId) && d.mortgaged!==action.mortgage,"That mortgage cannot be changed.");
     if (action.mortgage) {
       requireRule(tile.kind!=="property" || ownedLevels(this.s,tile,p.id).every(n=>n===0),"Sell every building in the colour set first.");
       requireRule(canClassicTradeProperty(this.s,tile.position,p.id),"Finish the winning building auction before mortgaging that colour set.");
@@ -470,6 +484,7 @@ class Table {
     }
   }
   settle() {
+    reconcileGangster(this.s);
     this.reconcileAuctions();
     this.s.debts=this.s.debts?.filter(d=>(d.amount??0)>0 && !owner(this.s,d.playerId)?.bankrupt);
     if (!this.s.debts?.length) {
@@ -505,6 +520,89 @@ class Table {
       this.auction(id);
     }
   }
+  gangster(action: GangsterAction) {
+    const gang = this.s.gangster, desk = this.s.mayor;
+    const player = this.player(action.playerId);
+    requireRule(gang && desk && gangsterStable(this.s), "Gangster actions need a free decision in Mayor mode.");
+    if (action.type === "GANGSTER_ACTIVATE") {
+      requireRule(canBecomeGangster(this.s, player.id), "You are not eligible to go Wanted this turn.");
+      gang.used.push(player.id);
+      gang.wanted = { playerId: player.id, captures: {}, demandRounds: [], refused: [], warrantVotes: [] };
+      this.event(`${player.name} went Wanted. City Hall opened an arrest file.`, "civic", { civic: "policy", playerId: player.id });
+      return;
+    }
+    const wanted = gang.wanted;
+    requireRule(wanted, "There is no Wanted player.");
+    if (action.type === "GANGSTER_TRAVEL") {
+      requireRule(canGangsterTravel(this.s, player.id) && getPurchasableTile(action.propertyId, 40), "Choose a property before your first roll.");
+      this.s.rentClaim = undefined;
+      this.s.lastRoll = undefined;
+      this.s.card = undefined;
+      this.move(player.id, action.propertyId, false, true);
+      this.land(player.id);
+      return;
+    }
+    if (action.type === "GANGSTER_DEMAND") {
+      requireRule(canDemand(this.s, player.id) && gangsterDeeds(this.s).includes(action.propertyId) &&
+        Number.isSafeInteger(action.amount) && action.amount > 0 && action.amount <= DEMAND_LIMIT, "Choose an available rival deed and an amount from ₹1 to ₹150.");
+      const targetId = this.s.properties[action.propertyId]!.ownerId!;
+      wanted.demandRounds = [...wanted.demandRounds.filter(round => round >= desk.round - 1), desk.round];
+      wanted.demand = { id: this.s.nextEventId, targetId, propertyId: action.propertyId, amount: action.amount,
+        lastTurn: desk.seats[player.id]!.turns + 1 };
+      this.event(`${player.name} demanded ${money(action.amount)} from ${this.player(targetId).name} over ${getTile(action.propertyId, 40, this.s.city).name}.`,
+        "civic", { civic: "policy", playerId: player.id, position: action.propertyId });
+      return;
+    }
+    if (action.type === "GANGSTER_REPLY") {
+      const demand = wanted.demand;
+      requireRule(demand?.id === action.demandId && demand.targetId === player.id && validGangsterDemand(this.s, demand), "This demand is no longer available.");
+      if (action.pay) {
+        requireRule(classicSpendableCash(this.s, player.id) >= demand.amount, "There is not enough unreserved cash for this demand.");
+        this.pay(player.id, wanted.playerId, demand.amount, "to settle a Gangster demand");
+        wanted.refused = wanted.refused.filter(entry => entry.propertyId !== demand.propertyId);
+      } else {
+        wanted.refused = [...wanted.refused.filter(entry => entry.propertyId !== demand.propertyId), demand];
+        this.event(`${player.name} refused the demand for ${getTile(demand.propertyId, 40, this.s.city).name}.`, "civic", { civic: "policy", playerId: player.id, position: demand.propertyId });
+      }
+      wanted.demand = undefined;
+      return;
+    }
+    if (action.type === "GANGSTER_CAPTURE") {
+      const demand = wanted.refused.find(entry => entry.id === action.demandId);
+      requireRule(canCapture(this.s, player.id) && demand && validGangsterDemand(this.s, demand), "A refused demand and an available capture are required.");
+      wanted.captureRound = desk.round;
+      wanted.captures[demand.propertyId] = demand.targetId;
+      wanted.refused = wanted.refused.filter(entry => entry.propertyId !== demand.propertyId);
+      this.event(`${player.name} captured the rent from ${getTile(demand.propertyId, 40, this.s.city).name}.`, "civic",
+        { civic: "policy", playerId: player.id, position: demand.propertyId });
+      return;
+    }
+    requireRule(wanted.playerId === action.wantedId, "This warrant refers to an earlier case.");
+    if (action.type === "GANGSTER_WARRANT") {
+      requireRule(warrantVoters(this.s).some(voter => voter.id === player.id) && !wanted.warrantVotes.includes(player.id), "This seat cannot vote again on the warrant.");
+      wanted.warrantVotes.push(player.id);
+      this.event(`${player.name} voted to require an arrest attempt.`, "civic", { civic: "policy", playerId: player.id });
+      return;
+    }
+    const die = action.die;
+    requireRule(canAttemptArrest(this.s, player.id) && action.term === desk.term && action.round === desk.round &&
+      die !== undefined && Number.isInteger(die) && die >= 1 && die <= 6, "This arrest attempt is no longer available.");
+    gang.arrestRound = desk.round;
+    gang.lastArrest = { id: this.s.nextEventId, officerId: player.id, playerId: wanted.playerId, die };
+    wanted.warrantVotes = [];
+    if (die <= 3) {
+      this.event(`${player.name} rolled ${die}. The Gangster escaped.`, "civic", { civic: "policy", playerId: player.id });
+      this.pay(player.id, "bank", MISSED_ARREST_COST, "for a failed arrest");
+      return;
+    }
+    const suspect = this.player(wanted.playerId);
+    reassignCapturedClaim(this.s);
+    gang.wanted = undefined;
+    this.event(`${player.name} rolled ${die} and arrested ${suspect.name}. Captured deeds were returned.`, "civic",
+      { civic: "policy", playerId: player.id, recipientId: suspect.id });
+    this.jail(suspect.id, true);
+    this.pay(suspect.id, "bank", ARREST_FINE, "for the Gangster arrest fine", "city");
+  }
   apply(action: GameAction) {
     if (action.type==="JOIN") { requireRule(this.s.players.some(p=>p.id===action.player.id),"The game has already started."); return; }
     if (action.type==="SET_APPEARANCE") {
@@ -516,7 +614,17 @@ class Table {
     if (this.s.phase==="awaitingMortgageDecision") requireRule(action.type==="RESOLVE_MORTGAGES","Resolve the received mortgages first.");
     if (this.s.phase==="awaitingDebt") requireRule("playerId" in action && this.s.debts?.[0]?.playerId===action.playerId &&
       (action.type==="BANKRUPT" || action.type==="TRADE_OFFER" || action.type==="BUILD" && action.operation!=="build" || action.type==="MORTGAGE" && action.mortgage),"Settle the outstanding debt first.");
+    if (action.type === "ROLL" || action.type === "END_TURN" || action.type === "CITY_EXPRESS") {
+      requireRule(!mustAttemptArrest(this.s, action.playerId), "The council warrant requires an arrest attempt before you continue.");
+    }
     switch (action.type) {
+      case "GANGSTER_ACTIVATE":
+      case "GANGSTER_TRAVEL":
+      case "GANGSTER_DEMAND":
+      case "GANGSTER_REPLY":
+      case "GANGSTER_CAPTURE":
+      case "GANGSTER_WARRANT":
+      case "GANGSTER_ARREST": this.gangster(action); break;
       case "ROLL": { if(this.s.phase === 'awaitingRoll') this.s.rentClaim=undefined; this.roll(action.playerId,action.dice); break; }
       case "CLAIM_RENT": { const claim=this.s.rentClaim; requireRule(this.s.rulesEdition === 'hasbro-2025' && claim && claim.id === action.claimId && claim.ownerId === action.playerId, 'No current rent claim belongs to you.'); this.player(action.playerId); this.s.rentClaim=undefined; this.pay(claim.payerId,claim.ownerId,claim.amount,"rent for " + BOARD[claim.propertyId]!.name,"rent"); break; }
       case "CITY_EXPRESS": {
@@ -557,8 +665,8 @@ class Table {
           }
           p.getOutOfJailCards--;
         }
-        else this.pay(p.id,"bank",50,"to leave Jail");
-        p.inJail=false; p.jailTurns=0; this.s.phase=pending?"awaitingMove":"awaitingRoll"; this.event(`${p.name} left Jail.`,"turn",{playerId:p.id}); break;
+        else this.pay(p.id,"bank",gangsterJailFee(p),"to leave Jail");
+        p.inJail=false; p.jailTurns=0; p.gangsterJail=undefined; this.s.phase=pending?"awaitingMove":"awaitingRoll"; this.event(`${p.name} left Jail.`,"turn",{playerId:p.id}); break;
       }
       case "END_TURN": {
         const p=this.active(action.playerId,"awaitingEndTurn");

@@ -10,13 +10,15 @@ import {
   cityLoanBalance, MAX_AUDITS_PER_TERM, OFFICE_PROJECTS, mayorAuditsLeft, nextAuditFine, nextAuditMiss, RENT_RELIEF_PERCENT, reserveLevy, WHEEL_SECTIONS
 } from "../engine/mayor";
 import type { CityAction, CityPolicy, WheelDecision } from "../engine/mayor";
-import type { ColorGroup, GameState } from "../engine/types";
+import type { ColorGroup, GameAction, GameState } from "../engine/types";
 import { useViewSettings } from "../assets";
 import { createScratchBurst, eraseScratchFoil, paintScratchFlakes, paintScratchFoil } from "./scratchFoil";
 import type { ScratchBurst } from "./scratchFoil";
 import { FORT_SPIN_MS } from "./wheelTiming";
 import MayorOffice from "./MayorOffice";
 import { CityLoanAccount, cityLoanDeadline } from "./CityLoans";
+import { GangsterPanel } from "./GangsterPanel";
+import { canBecomeGangster } from "../engine/gangster";
 import "./mayor.css";
 
 const FortWheelCloseup = lazy(() => import("./FortWheelCloseup"));
@@ -49,7 +51,7 @@ function CityModal({ title, kind = "ledger", onClose, children }: { title: strin
 }
 
 export function CityHall({ game, localId, available, loansOnly, officeLoanAvailable, open, onOpen, onClose, sendAction }: {
-  game: GameState; localId: string; available: boolean; loansOnly?: boolean; officeLoanAvailable: boolean; open: boolean; onOpen: () => void; onClose: () => void; sendAction: SendCity;
+  game: GameState; localId: string; available: boolean; loansOnly?: boolean; officeLoanAvailable: boolean; open: boolean; onOpen: () => void; onClose: () => void; sendAction: (action: GameAction) => boolean | void;
 }) {
   const [selected, setSelected] = useState<CityPolicy>(() => game.mayor?.office ? "wealth" : "loans");
   const [selectedDistrict, setSelectedDistrict] = useState<ColorGroup>();
@@ -86,7 +88,8 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
   const isDuel = seatCount === 2;
   const canVote = canChallengeCityProject(game, localId);
   const hasActionDot = bills.length > 0 || Boolean(canChooseContract && here) || loanAvailable ||
-    Boolean(office && (desk.office || !desk.proposalUsed || auditsLeft > 0)) || canVote;
+    Boolean(office && (desk.office || !desk.proposalUsed || auditsLeft > 0)) || canVote ||
+    canBecomeGangster(game,localId) || game.gangster?.wanted?.demand?.targetId === localId;
   const estimate = selected === "wealth" ? reserveLevy(game) : undefined;
   const journal = game.eventLog.filter(event => event.kind === "civic").slice(0, 8);
 
@@ -98,10 +101,11 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
       <div className="city-modal-body">
         {loansOnly && desk.office ? <MayorOffice key={desk.term} game={game} localId={localId} loansOnly available={false} loanAvailable={officeLoanAvailable} jailAvailable={false} sendAction={sendAction} /> : <>
         <div className="city-summary">
-          <div><span>IN OFFICE · TERM {desk.term}</span><b>{mayor?.name ?? "Mayor"}{office ? " (you)" : ""}</b></div>
+          <div><span>IN OFFICE · TERM {desk.term}</span><b>{mayor?.name ?? "Mayor’s office vacant"}{office ? " (you)" : ""}</b></div>
           <div><span>ROUND {desk.round} · CITY FUNDS</span><b>{money(desk.treasury)}</b></div>
         </div>
-        <p className="city-status"><b>Mayor Perks · {mayor?.name ?? "Mayor"}</b> · +₹100 stipend · 0% rent tax · {desk.office ? "₹75 Express · Repeatable audits" : "Free Express · " + MAX_AUDITS_PER_TERM + " warrants"} · Instant decrees</p>
+        <GangsterPanel game={game} localId={localId} available={available} sendAction={sendAction} onClose={onClose} />
+        {mayor && <p className="city-status"><b>Mayor Perks · {mayor.name}</b> · +₹100 stipend · 0% rent tax · {desk.office ? "₹75 Express · Repeatable audits" : "Free Express · " + MAX_AUDITS_PER_TERM + " warrants"} · Instant decrees</p>}
         {speaker && <p className="city-status"><b>Council Speaker · {localName(speaker)}{speaker === localId ? " (you)" : ""}</b>
           {proposal ? ` · Live vote open (${voteCount}/${threshold})` : " · Leads Council Vote whenever the Mayor enacts a decree"}</p>}
         {desk.policy && <p className={`city-status${desk.policy.kind === "rent-relief" ? " city-status-blue" : ""}`}><b>{CITY_POLICIES[desk.policy.kind]}{desk.policy.district ? ` · ${districtName(game, desk.policy.district)}` : ""}</b>
@@ -339,7 +343,7 @@ function ScratchCard({ onReveal, disabled }: { onReveal: () => boolean | void; d
 }
 
 export function FortWheel({ game, decision, localId, available, onClose, sendAction }: {
-  game: GameState; decision: WheelDecision; localId: string; available: boolean; onClose: () => void; sendAction: SendCity;
+  game: GameState; decision: WheelDecision; localId: string; available: boolean; onClose: () => void; sendAction: (action: GameAction) => boolean | void;
 }) {
   const spinReady = useSpinSettled(decision.section);
   const [rendered, setRendered] = useState(false);

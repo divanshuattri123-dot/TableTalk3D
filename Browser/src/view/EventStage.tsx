@@ -1,3 +1,4 @@
+import { capturedBy } from "../engine/gangster";
 import { usesClassicRules, usesCityDecrees } from "../engine/rules";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -51,6 +52,7 @@ export function TitleDeed({ game, position, rent }: { game: GameState; position:
     <header><small>{tile.kind === "property" ? `${tile.region?.split(" · ")[0] ?? tile.group} DISTRICT · TITLE DEED` : `${tile.kind.toUpperCase()} · TITLE DEED`}</small><h2>{tile.name}</h2></header>
     {tile.region && <p className="title-deed-region">{tile.region}</p>}
     {tile.detail && <p className="title-deed-detail">{tile.detail}</p>}
+    {capturedBy(game,position) && <p className="title-deed-detail">Captured · the Gangster collects eligible rent until arrest</p>}
     {citySeizedOwner(game, position) && <p className="title-deed-detail">Seized by City Hall · rent repays the city loan</p>}
     {propertyPermitLocked(game, position) && <p className="title-deed-detail">Building permits paused until the Mayor changes</p>}
     {tile.kind === "property" && permitPaused(game, tile.group) && <p className="title-deed-detail">Building permits paused this round</p>}

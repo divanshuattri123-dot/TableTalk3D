@@ -18,7 +18,8 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
   map.anisotropy = 4;
   let alive = true;
   let cityEffects = new Map<number, CityTileEffect>();
-  const paintStreet = new Map<number, () => void>();
+  let captured = new Set<number>();
+  const paintDeed = new Map<number, () => void>();
   const images = new Map<string, Promise<HTMLImageElement>>();
   const icon = (name: string) => {
     if (!images.has(name)) images.set(name, new Promise((resolve, reject) => {
@@ -32,7 +33,8 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
   for (const tile of board) {
     const layout = tileLayout(tile.position, board.length), col = tile.position % cols, row = Math.floor(tile.position / cols);
     const logicalWidth = layout.width * 200, logicalHeight = layout.depth * 200;
-    const paint = (image?: HTMLImageElement) => {
+    let image: HTMLImageElement | undefined;
+    const paint = () => {
       if (!alive) return;
       ctx.save(); ctx.translate(col * cell, row * cell); ctx.scale(cell / logicalWidth, cell / logicalHeight);
       const w = logicalWidth, h = logicalHeight, cx = w / 2;
@@ -77,12 +79,16 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
         ctx.fillStyle = overlap ? "#fff" : "#173536"; ctx.font = "900 31px Segoe UI";
         ctx.fillText(formatRupees(isPurchasableTile(tile) ? tile.price : tile.kind === "tax" ? tile.amount : 0), cx, h - (layout.quarter === 2 && isStreetTile(tile) ? 54 : 18), w - 20);
       }
+      if (captured.has(tile.position)) {
+        ctx.strokeStyle = "#b72f4c"; ctx.lineWidth = 7;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
+      }
       ctx.restore(); map.needsUpdate = true;
     };
-    if (isStreetTile(tile)) paintStreet.set(tile.position, paint);
+    if (isPurchasableTile(tile)) paintDeed.set(tile.position, paint);
     paint();
     const imageName = icons[tile.kind] ?? (tile.kind === "tax" ? tile.amount === 200 ? "IncomeTax" : "SuperTax" : tile.kind === "utility" ? /Power|Electric/.test(tile.name) ? "ElectricCompany" : "WaterWorks" : undefined);
-    if (imageName) void icon(imageName).then(paint).catch(() => {});
+    if (imageName) void icon(imageName).then(value => { image = value; paint(); }).catch(() => {});
     const geometry = new THREE.PlaneGeometry(layout.width - .025, layout.depth - .025);
     const uv = geometry.getAttribute("uv");
     for (let i = 0; i < uv.count; i += 1) uv.setXY(i, (col + .006 + uv.getX(i) * .988) / cols, 1 - (row + 1 - .006 - uv.getY(i) * .988) / rows);
@@ -92,11 +98,12 @@ export function createBoardLabels(board: readonly Tile[], assets: GameAsset[]) {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, toneMapped: false }));
   return {
     mesh,
-    setCityEffects(effects: Map<number, CityTileEffect>) {
-      const previous = cityEffects;
+    setCityEffects(effects: Map<number, CityTileEffect>, captureIds: Set<number>) {
+      const previous = cityEffects, previousCaptures = captured;
       cityEffects = effects;
-      for (const id of new Set([...previous.keys(), ...effects.keys()])) {
-        if (previous.get(id) !== effects.get(id)) paintStreet.get(id)?.();
+      captured = captureIds;
+      for (const id of new Set([...previous.keys(), ...effects.keys(), ...previousCaptures, ...captured])) {
+        if (previous.get(id) !== effects.get(id) || previousCaptures.has(id) !== captured.has(id)) paintDeed.get(id)?.();
       }
     },
     stop: () => { alive = false; }

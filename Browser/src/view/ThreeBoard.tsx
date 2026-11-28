@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { capturedBy } from "../engine/gangster";
 import { permitPauseActive } from "../engine/mayor";
 import { CITY_POLICY_OVERLAP_COLOR, cityTileEffect, PERMIT_PAUSE_COLOR } from "./palette";
 import type { CityTileEffect } from "./palette";
@@ -122,7 +123,8 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
       const reliefGroup = state.mayor?.policy?.kind === "rent-relief" ? state.mayor.policy.district : "";
       const permitIds = board.filter(tile => permitPauseActive(state, tile)).map(tile => tile.position);
       const paused = new Set(permitIds);
-      const key = JSON.stringify([state.properties, reliefGroup, permitIds]);
+      const captureIds = state.gangster?.wanted ? Object.keys(state.gangster.wanted.captures).map(Number).filter(id => capturedBy(state,id)) : [];
+      const key = JSON.stringify([state.properties, reliefGroup, permitIds, captureIds]);
       if (key === propertyKey) return;
       propertyKey = key;
       const effects = new Map<number, CityTileEffect>();
@@ -136,7 +138,7 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
           : effect === "rent-relief" ? "#3b8ef3" : prop?.mortgaged ? "#d75b62" : "#b2d0ac";
         tiles.setColorAt(tile.position, new THREE.Color(color));
       });
-      labels.setCityEffects(effects);
+      labels.setCityEffects(effects, new Set(captureIds));
       if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
       const houses: THREE.Matrix4[] = [], hotels: THREE.Matrix4[] = [];
       for (const [positionString, property] of Object.entries(state.properties)) {
@@ -144,7 +146,7 @@ export default function ThreeBoard({ game, settings, onSelect, onFallback, mayor
         const position = Number(positionString), point = tilePoint(position, state.boardSize);
         const owner = state.players.find((player) => player.id === property.ownerId);
         const effect = effects.get(position);
-        const markerColor = effect === "city-policy-overlap" ? "#777"
+        const markerColor = captureIds.includes(position) ? "#b72f4c" : effect === "city-policy-overlap" ? "#777"
           : effect === "permit-pause" ? "#7936af"
           : effect === "rent-relief" ? "#1d6fe0" : property.mortgaged ? "#c92d3e" : owner?.color ?? "#999999";
         const marker = new THREE.Mesh(new THREE.BoxGeometry(.86, .025, .09), new THREE.MeshBasicMaterial({ color: markerColor }));

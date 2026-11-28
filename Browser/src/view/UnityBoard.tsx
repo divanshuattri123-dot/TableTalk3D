@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { capturedBy } from "../engine/gangster";
 import { assetUrl, useAssets } from "../assets";
 import type { ViewSettings } from "../assets";
 import type { GameState } from "../engine/types";
@@ -153,6 +154,7 @@ export default function UnityBoard({ game, target, settings, frame, syncVersion,
     {ready && <ScreenBoardLabels size={game.boardSize} city={game.city} reliefDistrict={game.mayor?.policy?.kind === "rent-relief" ? game.mayor.policy.district : undefined}
       permitDistrict={game.mayor?.policy?.kind === "permits" ? game.mayor.policy.district : undefined}
       pausedDeeds={game.mayor?.office?.permitPropertyIds}
+      capturedDeeds={game.gangster?.wanted && Object.keys(game.gangster.wanted.captures).map(Number).filter(id => capturedBy(game,id))}
       wheelPosition={mode === "mayor" ? fortPosition(game) : undefined} onWheel={onWheel} />}
     {ready&&diceEnabled&&!frame&&diceTarget&&<button type="button" className="native-dice-touch" aria-label="Roll dice" title="Tap the 3D dice to throw" style={{left:`${diceTarget.x*100}%`,top:`${diceTarget.y*100}%`,width:`${diceTarget.width*100}%`,height:`${diceTarget.height*100}%`}} onClick={onThrow}><span>Tap the dice</span></button>}
     {!ready && !failure && <div className="unity-loading"><span className="pulse-token" /><h2>Opening your city</h2><p>Loading the Unity 3D player · {Math.round(progress * 100)}%</p><progress max="1" value={progress} /><div className="unity-loading-options"><button type="button" onClick={onLite3D}>Play in lighter 3D</button><button type="button" onClick={onFallback}>Continue in 2D</button></div></div>}

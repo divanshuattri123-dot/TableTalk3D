@@ -1,6 +1,7 @@
 import { classicPosition, colorGroupTiles, getBoard, railroadPositions } from "./board";
 import { usesCityDecrees } from "./rules";
 import { roundRupees } from "./currency";
+import { isWanted, updateGangsterQualification } from "./gangster";
 import type { AuctionState, ColorGroup, GameState, Player, Tile } from "./types";
 
 export const TRAIN_FARE = 75;
@@ -149,7 +150,7 @@ function accrueRentTax(seat: CitySeat, round: number, addedRent: number, higherT
 }
 
 export const recordRent = (state: GameState, id: string, amount: number) =>
-  state.mayor && amount > 0 && (!usesCityDecrees(state) || id !== state.mayor.mayorId) && !state.players.find(p => p.id === id)?.bankrupt
+  state.mayor && amount > 0 && !isWanted(state, id) && (!usesCityDecrees(state) || id !== state.mayor.mayorId) && !state.players.find(p => p.id === id)?.bankrupt
     ? updateCitySeat(state, id, seat => accrueRentTax(seat, state.mayor!.round, amount, state.mayor!.higherTax))
     : state;
 
@@ -224,9 +225,9 @@ export function nextMayor(state: GameState, after: string) {
   const index = state.players.findIndex(player => player.id === after);
   for (let offset = 1; offset <= state.players.length; offset++) {
     const candidate = state.players[(index + offset) % state.players.length]!;
-    if (!candidate.bankrupt) return candidate.id;
+    if (!candidate.bankrupt && !state.gangster?.used.includes(candidate.id)) return candidate.id;
   }
-  return after;
+  return state.gangster ? "" : after;
 }
 
 export function newTerm(desk: CityDesk, mayorId: string): CityDesk {
@@ -285,7 +286,8 @@ export function advanceCityRound(state: GameState): GameState {
     proposal = undefined;
   }
   const advanced: CityDesk = { ...desk, round, seats, proposal, policy, pendingRoundAdvance: undefined };
-  return { ...state, mayor: round - desk.termStart >= 2 ? newTerm(advanced, nextMayor(state, desk.mayorId)) : advanced };
+  return updateGangsterQualification({ ...state, mayor: round - desk.termStart >= 2 ? newTerm(advanced, nextMayor(state, desk.mayorId)) : advanced },
+    player => cityPublicCash(state, player));
 }
 
 export function nextCityTurn(state: GameState, actor: string, nextId: string): GameState {
@@ -305,7 +307,9 @@ export function nextCityTurn(state: GameState, actor: string, nextId: string): G
 export function councilSpeaker(state: GameState) {
   const desk = state.mayor;
   if (!desk?.council || state.players.filter(player => !player.bankrupt).length < (usesCityDecrees(state) ? 2 : 3)) return;
-  return nextMayor(state, desk.mayorId);
+  const successor = nextMayor(state, desk.mayorId);
+  return successor && successor !== desk.mayorId ? successor :
+    state.players.find(player => !player.bankrupt && player.id !== desk.mayorId)?.id;
 }
 
 export function councilVoteThreshold(state: GameState) {
@@ -331,7 +335,7 @@ export function reserveLevy(state: GameState) {
     id: player.id, cash: Math.max(0, player.cash + maskedTaxPaid(state.mayor?.seats[player.id]))
   }));
   const totalCash = solvent.reduce((sum, player) => sum + player.cash, 0);
-  const assessed = solvent.find(player => player.cash >= 2000 && player.cash * 2 > totalCash);
+  const assessed = solvent.find(player => !isWanted(state, player.id) && player.cash >= 2000 && player.cash * 2 > totalCash);
   if (!assessed) return;
   return { playerId: assessed.id, amount: Math.min(300, Math.floor((assessed.cash - 1500) / 5)) };
 }

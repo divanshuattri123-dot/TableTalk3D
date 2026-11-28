@@ -1,6 +1,7 @@
 import type { CityId } from './cities';
 import type {WorldId} from './worlds';
 import type { CityAction, CityDesk } from './mayor';
+import type { GangsterAction, GangsterState } from './gangster';
 export type Dice = readonly [number, number];
 
 export type ColorGroup =
@@ -98,6 +99,7 @@ export interface Player extends PlayerInput {
   position: number;
   inJail: boolean;
   jailTurns: number;
+  gangsterJail?: true;
   getOutOfJailCards: number;
   jailCardDecks?: CardDeck[];
   bankrupt: boolean;
@@ -184,12 +186,14 @@ export interface GameEvent {
   cardIndex?: number;
   amount?: number;
   recipientId?: string;
+  directMove?: true;
 }
 
 export interface GameState {
   mayor?: CityDesk;
   mayorOffice?: true;
   mayorClassic?: true;
+  gangsterEnabled?: true;
   world?: WorldId;
   city?: CityId;
   rulesEdition?: 'hasbro-2025';
@@ -207,6 +211,7 @@ export interface GameState {
   roomCode: string;
   boardSize: BoardSize;
   phase: Phase;
+  gangster?: GangsterState;
   players: Player[];
   activePlayerId?: string;
   properties: Record<number, PropertyState>;
@@ -234,12 +239,13 @@ export type PayKind = "jailFine" | "jailCard";
 
 export type GameAction =
   | CityAction
+  | GangsterAction
   | {type:'ADD_BOT';playerId:string;level?:'pro'}
   | {type:'REMOVE_BOT';playerId:string;botId:string}
   | {type:'SET_WORLD';playerId:string;world:WorldId}
   | { type:'SET_CITY'; playerId:string; city:CityId }
   | { type: "JOIN"; player: PlayerInput }
-  | { type: "SET_MODE"; playerId: string; mode: GameMode; rulesEdition?: 'hasbro-2025'; mayorOffice?: true; mayorClassic?: true }
+  | { type: "SET_MODE"; playerId: string; mode: GameMode; rulesEdition?: 'hasbro-2025'; mayorOffice?: true; mayorClassic?: true; gangsterEnabled?: true }
   | { type: "CLAIM_RENT"; playerId: string; claimId: number }
   | { type: "SET_APPEARANCE"; playerId: string; tokenId?: string; diceId?: string; color?: string }
   | { type: "START"; playerId: string; firstPlayerId: string; setupRolls?: SetupRoll[][]; deckOrder?: Record<CardDeck, number[]> }

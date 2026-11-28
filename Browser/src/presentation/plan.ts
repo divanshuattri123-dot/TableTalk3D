@@ -56,7 +56,7 @@ export function planPresentation(previous: GameState | undefined, next: GameStat
     const moved = player && board.find(t => (hint === undefined || t.position === hint) && event.text === `${player.name} moved to ${t.name}.`);
     if (moved && player) {
       const from = positions.get(player.id) ?? player.position;
-      const route = routeBetween(from, moved.position, next.boardSize, backwards);
+      const route = event.directMove ? (moved.position === from ? [] : [moved.position]) : routeBetween(from, moved.position, next.boardSize, backwards);
       if (route.length) add("move", event.text, route.length * 170 + 550, { playerId, tileId: moved.position, route, backwards });
       positions.set(player.id, moved.position); backwards = false; continue;
     }

@@ -10,7 +10,8 @@ import {projectCityState, WHEEL_SECTIONS} from '../src/engine/mayor';
 
 interface SeatConnection { seat?: string }
 const isPrivateTax = (action?: GameAction) => action?.type === "CITY_PAY_TAX" || action?.type === "CITY_DEFER_TAX";
-function withWheelDraw(action: GameAction | undefined): GameAction | undefined {
+function withCityDraw(action: GameAction | undefined): GameAction | undefined {
+  if (action?.type === "GANGSTER_ARREST") return { ...action, die: randomIndex(6) + 1 };
   return action?.type === "CITY_SPIN"
     ? { ...action, section: randomIndex(WHEEL_SECTIONS.length), prizeRoll: randomIndex(100) }
     : action;
@@ -66,7 +67,7 @@ export class GameRoom extends Server<Env> {
     const previous=this.room.state;
     let action: GameAction | undefined;
     const state=await this.room.apply(current => {
-      action = withWheelDraw(chooseBotAction(current));
+      action = withCityDraw(chooseBotAction(current));
       return action;
     });
     if(state!==previous)this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined);
@@ -90,7 +91,7 @@ export class GameRoom extends Server<Env> {
     try {
       const previous=this.room.state;
       const action = incoming.action;
-      const state = await this.room.apply(() => withWheelDraw(action), incoming.id);
+      const state = await this.room.apply(() => withCityDraw(action), incoming.id);
       if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ seat: action.player.id });
       this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined);
       await this.scheduleBot(previous);

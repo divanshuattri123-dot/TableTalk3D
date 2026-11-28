@@ -10,7 +10,7 @@ import type { LabelPacket } from "./readability";
 import { boardSymbol, printedBoardLabel } from "./boardSigns";
 import { cityTileEffect } from "./palette";
 
-export default memo(function ScreenBoardLabels({ size,city,reliefDistrict,permitDistrict,pausedDeeds,wheelPosition,onWheel }: { size: BoardSize; city?:CityId; reliefDistrict?: ColorGroup; permitDistrict?: ColorGroup; pausedDeeds?: readonly number[]; wheelPosition?: number; onWheel?: () => void }) {
+export default memo(function ScreenBoardLabels({ size,city,reliefDistrict,permitDistrict,pausedDeeds,capturedDeeds,wheelPosition,onWheel }: { size: BoardSize; city?:CityId; reliefDistrict?: ColorGroup; permitDistrict?: ColorGroup; pausedDeeds?: readonly number[]; capturedDeeds?: readonly number[]; wheelPosition?: number; onWheel?: () => void }) {
   const root = useRef<HTMLDivElement>(null), nodes = useRef(new Map<number, HTMLDivElement>());
   const wheelPin = useRef<HTMLButtonElement>(null);
   const board = useMemo(() => getBoard(size,city), [size,city]);
@@ -84,7 +84,7 @@ export default memo(function ScreenBoardLabels({ size,city,reliefDistrict,permit
       const effect = tile.kind === "property" ? cityTileEffect(
         tile.group === permitDistrict || pausedDeeds?.includes(tile.position) === true, tile.group === reliefDistrict
       ) : undefined;
-      return <div className={`screen-tile-label${isPurchasableTile(tile) ? " has-price" : ""}${effect ? ` is-${effect}` : ""}`} key={tile.position} hidden aria-hidden="true" ref={node => { if (node) nodes.current.set(tile.position, node); else nodes.current.delete(tile.position); }}>
+      return <div className={`screen-tile-label${isPurchasableTile(tile) ? " has-price" : ""}${effect ? ` is-${effect}` : ""}${capturedDeeds?.includes(tile.position) ? " gangster-captured" : ""}`} key={tile.position} hidden aria-hidden="true" ref={node => { if (node) nodes.current.set(tile.position, node); else nodes.current.delete(tile.position); }}>
       <svg className="screen-tile-name" aria-label={printedBoardLabel(tile)}>{boardSymbol(tile) && <image href={`${import.meta.env.BASE_URL}board-icons/${boardSymbol(tile)}.svg`} preserveAspectRatio="xMidYMid meet" />}{[0, 1, 2].map(line => <text key={line} x="50%" textAnchor="middle" dominantBaseline="central" lengthAdjust="spacingAndGlyphs" />)}</svg>
       {isPurchasableTile(tile) && <strong className="screen-tile-price"><i>₹</i>{tile.price}</strong>}
       </div>;
