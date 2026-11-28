@@ -1,5 +1,6 @@
 import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, getTile, isPurchasableTile, railroadPositions, utilityPositions } from "./board";
 import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
+import { cardChoices, rememberCard } from "./cardProgress";
 import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
   ARREST_FINE, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
@@ -177,9 +178,14 @@ class Table {
     if (tile.kind === "goToJail") { this.jail(id); return; }
     if (tile.kind === "tax") { if (!isWanted(this.s, id)) this.pay(id, "bank", tile.amount, `for ${tile.name}`); this.endLanding(); return; }
     if (tile.kind !== "chance" && tile.kind !== "community") { this.endLanding(); return; }
-    const deck = tile.kind, cards = this.s.decks![deck], index = cards.shift()!;
-    const card = CLASSIC_CARDS[deck][index]!;
-    requireRule(card, "The saved card deck is incomplete.");
+    const deck = tile.kind, cards = this.s.decks![deck], definitions = CLASSIC_CARDS[deck];
+    const choices = cardChoices(this.s, id, deck, definitions, cards);
+    const entropy = this.cardEntropy?.[depth] ?? 0;
+    const index = choices[Math.floor(entropy >= 0 && entropy < 1 ? entropy * choices.length : 0)];
+    requireRule(index !== undefined, "The saved card deck is incomplete.");
+    cards.splice(cards.indexOf(index), 1);
+    const card = definitions[index]!;
+    this.s.cardProgress = rememberCard(this.s, id, deck, definitions, index);
     if (card.effect.kind !== "jailCard") cards.push(index);
     this.s.card = { deck, index, text: card.text, playerId: id };
     this.event(`${p.name} drew: ${card.text}`, "card", { playerId: id, deck, cardIndex: index });
@@ -205,6 +211,8 @@ class Table {
     }
     this.endLanding();
   }
+  private cardEntropy?: number[];
+
   roll(id: string, dice: Dice) {
     requireRule(validDice(dice), "Use two valid dice.");
     if (this.s.phase === "awaitingUtilityRoll") {
@@ -653,7 +661,14 @@ class Table {
         this.land(p.id);
         break;
       }
-      case "MOVE_RESULT": { const p=this.active(action.playerId,"awaitingMove"), roll=this.s.pendingRoll!; this.move(p.id,(p.position+roll.total)%40,p.position+roll.total>=40); this.s.pendingRoll=undefined; this.land(p.id); break; }
+      case "MOVE_RESULT": {
+        const p = this.active(action.playerId, "awaitingMove"), roll = this.s.pendingRoll!;
+        this.cardEntropy = action.cardEntropy;
+        this.move(p.id, (p.position + roll.total) % 40, p.position + roll.total >= 40);
+        this.s.pendingRoll = undefined;
+        this.land(p.id);
+        break;
+      }
       case "BUY": this.buy(action); break;
       case "DECLINE_BUY": { this.active(action.playerId,"awaitingBuy"); const id=this.s.pendingPurchase!.propertyId; this.s.pendingPurchase=undefined; this.auction(id); break; }
       case "AUCTION_BID": this.bid(action); break;

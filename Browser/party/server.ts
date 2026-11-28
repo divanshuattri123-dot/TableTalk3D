@@ -5,6 +5,7 @@ import { SavedRoom } from "./roomStore";
 import {serveUnityChunks} from './chunkedAssets';
 import {hasBotDecision,chooseBotAction,botThinkDelay} from './botRunner';
 import {randomIndex} from '../src/network/random';
+import {prepareMoveCards} from '../src/network/cardDraws';
 import type {GameAction, GameState} from '../src/engine/types';
 import {projectCityState, WHEEL_SECTIONS} from '../src/engine/mayor';
 
@@ -96,7 +97,7 @@ export class GameRoom extends Server<Env> {
         this.sendState(sender, previous, incoming.id);
         return;
       }
-      const state = await this.room.apply(() => withCityDraw(action), incoming.id);
+      const state = await this.room.apply(current => prepareMoveCards(current, withCityDraw(action) ?? action), incoming.id);
       if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ seat: action.player.id });
       this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
       await this.scheduleBot(previous);

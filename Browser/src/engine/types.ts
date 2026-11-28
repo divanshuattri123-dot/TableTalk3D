@@ -1,3 +1,4 @@
+import type { CardProgress } from "./cardProgress";
 import type { CityId } from './cities';
 import type {WorldId} from './worlds';
 import type { CityAction, CityDesk } from './mayor';
@@ -201,6 +202,7 @@ export interface GameState {
   rentClaim?: { id: number; ownerId: string; payerId: string; propertyId: number; amount: number };
   mode?: GameMode;
   decks?: Record<CardDeck, number[]>;
+  cardProgress?: Record<string, Partial<Record<CardDeck, CardProgress>>>;
   setupRolls?: SetupRoll[][];
   pendingUtility?: { playerId: string; propertyId: number; ownerId?: string; multiplier: number };
   lastUtilityRoll?: { playerId: string; dice: Dice; eventId: number };
@@ -251,7 +253,7 @@ export type GameAction =
   | { type: "SET_APPEARANCE"; playerId: string; tokenId?: string; diceId?: string; color?: string }
   | { type: "START"; playerId: string; firstPlayerId: string; setupRolls?: SetupRoll[][]; deckOrder?: Record<CardDeck, number[]> }
   | { type: "ROLL"; playerId: string; dice: Dice }
-  | { type: "MOVE_RESULT"; playerId: string; rollId?: number; cardDraws?: CardDraw[] }
+  | { type: "MOVE_RESULT"; playerId: string; rollId?: number; cardDraws?: CardDraw[]; cardEntropy?: number[] }
   | { type: "BUY"; playerId: string; propertyId: number; quotedPrice?: number }
   | { type: "DECLINE_BUY"; playerId: string }
   | {

@@ -26,7 +26,6 @@ import { cityPrice } from "./engine/cityFinance";
 import { formatRupees } from "./engine/currency";
 import { canClassicManage, classicBuildingGroupLocked, classicLiquidationValue, classicSpendableCash } from "./engine/classic";
 import { makeStartAction } from "./network/startAction";
-import {makeCardDraws} from "./network/cardDraws";
 import BotLobbyControls from "./view/BotLobbyControls";
 import TapDice from './view/TapDice';
 import {rollDice} from './network/random';
@@ -385,7 +384,7 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
     if (!game || !me || !sceneUsable || !moveKey || sentMove.current === moveKey || connection !== "connected" || !shouldSendMove(game, me.id, motion.busy, motion.visible)) return;
     const dispatchMove = () => {
       if (sentMove.current === moveKey) return true;
-      if (sendAction({ type: "MOVE_RESULT", playerId: me.id, rollId: game.pendingRoll?.id, cardDraws: makeCardDraws(game, me) })) {
+      if (sendAction({ type: "MOVE_RESULT", playerId: me.id, rollId: game.pendingRoll?.id })) {
         sentMove.current = moveKey;
         return true;
       }

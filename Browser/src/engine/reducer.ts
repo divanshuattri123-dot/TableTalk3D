@@ -1,7 +1,10 @@
 import { newGangsterState, reconcileGangster, resolveGangsterRefusal, updateGangsterQualification, validGangsterDemand } from "./gangster";
 import { availableCityFunds, FALSE_REPORT_FINE, newCityFinance, nextMayorFine, reportableMayors } from "./cityFinance";
+import { rememberCard } from "./cardProgress";
 import {
   cityText,
+  CHANCE_CARDS,
+  COMMUNITY_CARDS,
   getBoard,
   boardSizeForPlayers,
   classicPosition,
@@ -477,6 +480,7 @@ const resolveCard = (
     let next: GameState = {
       ...state,
       decks: { ...state.decks, [deck]: deckCards },
+      cardProgress: rememberCard(state, playerId, deck, CLASSIC_CARDS[deck], index),
       card: { deck, index, text: card.text, playerId }
     };
     next = addEvent(next, `${playerName(next, playerId)} drew: ${card.text}`, "card", { playerId, deck, cardIndex: index });
@@ -552,6 +556,7 @@ const resolveCard = (
 
   let next: GameState = {
     ...state,
+    cardProgress: rememberCard(state, playerId, draw.deck, draw.deck === "chance" ? CHANCE_CARDS : COMMUNITY_CARDS, draw.index),
     card: { deck: draw.deck, index: draw.index, text: card.text, playerId }
   };
   next = addEvent(next, `${playerName(next, playerId)} drew: ${card.text}`, "card", { playerId, deck: draw.deck, cardIndex: draw.index });
