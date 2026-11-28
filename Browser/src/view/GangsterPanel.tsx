@@ -58,7 +58,7 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
       {wanted && <span>{captured.length} captured {captured.length === 1 ? "deed" : "deeds"}</span>}</div>
     {gang.lastArrest && (wanted?.playerId === gang.lastArrest.playerId || !wanted) &&
       <ArrestResult key={gang.lastArrest.id} result={gang.lastArrest} game={game} />}
-    {!wanted && !gang.used.includes(localId) && <p>Last in net worth, less than {money(GANGSTER_WORTH_LIMIT)} net worth and at most {GANGSTER_DEED_LIMIT} deeds for two consecutive rounds? Go Wanted at the start of your turn.</p>}
+    {!wanted && !gang.used.includes(localId) && <p>Go Wanted at the start of your turn if you own at least one deed and every deed you own is mortgaged. You can also qualify by ranking last with less than {money(GANGSTER_WORTH_LIMIT)} net worth and at most {GANGSTER_DEED_LIMIT} deeds for two consecutive rounds.</p>}
     {!wanted && gang.used.includes(localId) && <p>Your Gangster run is over. Your seat remains ineligible for Mayor.</p>}
     {canBecomeGangster(game,localId) && <button type="button" disabled={!stable}
       onClick={() => sendAction({ type:"GANGSTER_ACTIVATE", playerId:localId })}>Become the Gangster</button>}

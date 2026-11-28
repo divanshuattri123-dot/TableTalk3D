@@ -70,13 +70,19 @@ export function updateGangsterQualification(state: GameState, cash: (player: Pla
   return { ...state, gangster: { ...gang, qualifying } };
 }
 
+function hasOnlyMortgagedDeeds(state: GameState, id: string) {
+  const deeds = Object.values(state.properties).filter(deed => deed.ownerId === id);
+  return deeds.length > 0 && deeds.every(deed => deed.mortgaged);
+}
+
 export function canBecomeGangster(state: GameState, id: string) {
   const p = state.players.find(player => player.id === id && !player.bankrupt);
   const gang = state.gangster;
   return Boolean(gang && state.mayor && !gang.wanted && !gang.used.includes(id) &&
-    gang.qualifying[id] === 2 && state.phase === "awaitingRoll" && state.activePlayerId === id &&
-    state.consecutiveDoubles === 0 && id !== state.mayor.mayorId && p && !p.inJail && p.cash >= 0 &&
-    live(state).some(player => player.id !== id && !gang.used.includes(player.id)));
+    state.phase === "awaitingRoll" && state.activePlayerId === id && state.consecutiveDoubles === 0 &&
+    id !== state.mayor.mayorId && p && !p.inJail && p.cash >= 0 &&
+    live(state).some(player => player.id !== id && !gang.used.includes(player.id)) &&
+    (gang.qualifying[id] === 2 || hasOnlyMortgagedDeeds(state, id)));
 }
 
 export const canGangsterTravel = (state: GameState, id: string) => isWanted(state,id) && state.activePlayerId === id &&

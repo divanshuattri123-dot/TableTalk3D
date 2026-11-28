@@ -1466,7 +1466,7 @@ const updateBill = (state: GameState, id: string, bill: TaxBill, status: TaxBill
   }));
 
 function payPrivateTax(state: GameState, id: string, bills: TaxBill[], total: number) {
-  // Spendable City Funds are public. A private receipt must not increase them mid-match.
+  // The round transition credits City Funds without exposing individual filings.
   return updateCitySeat(changeCash(state, id, -total), id, seat => ({
     ...seat, privateTaxPaid: roundRupees((seat.privateTaxPaid ?? 0) + total),
     bills: seat.bills.filter(entry => !bills.includes(entry))

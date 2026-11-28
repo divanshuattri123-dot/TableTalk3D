@@ -83,6 +83,24 @@ describe("Gangster comeback",()=>{
     expect(advanceCityRound(sixDeeds).gangster?.qualifying.c).toBeUndefined();
   });
 
+  it("opens the Gangster option when the last owned deed is mortgaged", () => {
+    const empty = turn(room(), "b");
+    expect(canBecomeGangster(empty, "b")).toBe(false);
+    let s = deed(deed(empty, 1, "b"), 5, "b");
+    s = act(s, { type: "MORTGAGE", playerId: "b", propertyId: 1, mortgage: true });
+    expect(canBecomeGangster(s, "b")).toBe(false);
+    s = act(s, { type: "MORTGAGE", playerId: "b", propertyId: 5, mortgage: true });
+    expect(p(s, "b").cash).toBeGreaterThan(500);
+    expect(s.gangster?.qualifying.b).toBeUndefined();
+    expect(canBecomeGangster(s, "b")).toBe(true);
+    expect(canBecomeGangster(turn(s, "c"), "b")).toBe(false);
+    expect(canBecomeGangster(cash(s, "b", { inJail: true }), "b")).toBe(false);
+    expect(canBecomeGangster({ ...s, mayor: { ...s.mayor!, mayorId: "b" } }, "b")).toBe(false);
+    const redeemed = act(s, { type: "MORTGAGE", playerId: "b", propertyId: 5, mortgage: false });
+    expect(canBecomeGangster(redeemed, "b")).toBe(false);
+    expect(act(s, { type: "GANGSTER_ACTIVATE", playerId: "b" }).gangster?.wanted?.playerId).toBe("b");
+  });
+
   it("holds three captured deeds under the two-round cooldown and receives an entire hotel rent without tax",()=>{
     let s=deed(deed(deed(wanted(),1,"a"),3,"a"),39,"a",5);
     s=take(refuse(demand(s,1)),1);

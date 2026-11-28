@@ -77,6 +77,7 @@ export interface CityDesk {
   termStart: number;
   round: number;
   treasury: number;
+  taxDeposited?: number;
   finance?: CityFinance;
   auditUsed?: true;
   auditsUsed?: number;
@@ -295,7 +296,13 @@ export function advanceCityRound(state: GameState): GameState {
     }
     proposal = undefined;
   }
-  const advanced: CityDesk = { ...desk, round, seats, proposal, policy, pendingRoundAdvance: undefined };
+  // Settle receipts together on round changes so a filing does not change visible City Funds.
+  const taxDeposited = roundRupees(Object.values(seats).reduce((sum, seat) => sum + (seat.privateTaxPaid ?? 0), 0));
+  const taxToDeposit = roundRupees(taxDeposited - (desk.taxDeposited ?? 0));
+  const advanced: CityDesk = {
+    ...desk, round, seats, proposal, policy, pendingRoundAdvance: undefined,
+    ...(taxToDeposit > 0 ? { taxDeposited, treasury: roundRupees(desk.treasury + taxToDeposit) } : {})
+  };
   const nextState = { ...state, mayor: round - desk.termStart >= 2 ? newTerm(advanced, nextMayor(state, desk.mayorId)) : advanced };
   return updateGangsterQualification(nextState, player => cityPublicCash(nextState, player));
 }
@@ -491,12 +498,13 @@ export function projectCityState(state: GameState, seatId?: string): GameState {
   });
   const ownKey = seatId && Object.hasOwn(seats, seatId) ? seatId : undefined;
   const finance = desk.finance;
+  const { taxDeposited: _taxDeposited, ...visibleDesk } = desk;
   return {
     ...state, players,
     eventLog: state.eventLog.filter(event => !event.privateTo || event.privateTo === seatId),
     notice: state.eventLog[0]?.privateTo && state.eventLog[0].privateTo !== seatId ? undefined : state.notice,
     mayor: {
-      ...desk, seats,
+      ...visibleDesk, seats,
       ...(finance ? {
         treasury: desk.mayorId === ownKey ? desk.treasury : 0,
         finance: {

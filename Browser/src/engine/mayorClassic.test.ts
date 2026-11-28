@@ -3,7 +3,7 @@ import { makeStartAction } from "../network/startAction";
 import { nextBotAction } from "./bots";
 import { jailCardIndex } from "./classicCards";
 import { getTile } from "./board";
-import { cityLoanBalance, cityTax, newTerm, nextAuditMiss, permitPauseActive, projectCityState, recordRent } from "./mayor";
+import { advanceCityRound, cityLoanBalance, cityTax, newTerm, nextAuditMiss, permitPauseActive, projectCityState, recordRent } from "./mayor";
 import { createInitialState, reduceGame } from "./reducer";
 import type { GameAction, GameState } from "./types";
 
@@ -85,6 +85,34 @@ describe("City Hall on the Classic table", () => {
     expect(own.mayor!.treasury).toBe(400);
     const settledAudit = apply(s, { type: "CITY_AUDIT", playerId: "p1", term: 1, targetId: "p2" });
     expect(settledAudit.mayor!.seats.p2!.caughtCount).toBeUndefined();
+  });
+
+  it("posts voluntary levies once at the round boundary without publishing individual filings", () => {
+    let s = recordRent(recordRent(table(), "p2", 500), "p3", 100);
+    const endRound = () => apply({ ...s, activePlayerId: "p3", phase: "awaitingEndTurn" },
+      { type: "END_TURN", playerId: "p3" });
+    const mayorView = projectCityState(s, "p1");
+    const spectatorView = projectCityState(s);
+    for (const playerId of ["p2", "p3"]) {
+      const bill = s.mayor!.seats[playerId]!.bills[0]!;
+      s = apply(s, { type: "CITY_PAY_TAX", playerId, round: bill.round, billId: bill.id });
+    }
+    expect(projectCityState(s, "p1")).toEqual(mayorView);
+    expect(projectCityState(s)).toEqual(spectatorView);
+
+    s = endRound();
+    expect(s.mayor).toMatchObject({ round: 2, treasury: 770 });
+    for (const viewer of ["p1", "p2", "p3", undefined]) {
+      expect(projectCityState(s, viewer).mayor).not.toHaveProperty("taxDeposited");
+    }
+    expect(projectCityState(s, "p1").players.map(player => player.cash))
+      .toEqual(mayorView.players.map(player => player.cash));
+
+    s = JSON.parse(JSON.stringify(s));
+    s = advanceCityRound(s);
+    expect(s.mayor!.treasury).toBe(770);
+    s = apply(s, { type: "CITY_GRANT_LOAN", playerId: "p2", term: s.mayor!.term, targetId: "p3", amount: 650 });
+    expect(s.mayor!.treasury).toBe(120);
   });
 
   it("pays creditors in order when the Mayor grants a partial rescue loan and a top-up", () => {

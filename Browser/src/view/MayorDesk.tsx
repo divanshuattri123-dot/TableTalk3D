@@ -212,7 +212,7 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
         <section aria-label="City headlines"><h3>City headlines</h3>
           {journal.length ? <ol className="city-journal">{journal.map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>The city is watching the first deals.</p>}
         </section>
-        <details><summary>How Mayor Mode & Levies work</summary><p>Classic 40 with City Hall. Whenever a non-Mayor collects rent, a city levy is issued immediately ({desk.higherTax ? "50% on the first ₹100, 60% on the next ₹100, and 70% above ₹200" : "10% up to ₹200, 20% from ₹200–₹300, 40% above ₹300, up to ₹200 per round"}).</p><p>Voluntary tax payments are private and held outside spendable City Funds during the match. Deferred levies stay open until you pay or the Mayor catches them with an audit. Audit fines start at ₹25 and double every time you are caught (₹25 → ₹50 → ₹100 → ₹200…) across the entire match, even when the Mayor changes.</p></details>
+        <details><summary>How Mayor Mode & Levies work</summary><p>Classic 40 with City Hall. Whenever a non-Mayor collects rent, a city levy is issued immediately ({desk.higherTax ? "50% on the first ₹100, 60% on the next ₹100, and 70% above ₹200" : "10% up to ₹200, 20% from ₹200–₹300, 40% above ₹300, up to ₹200 per round"}).</p><p>Voluntary tax payments are private. City Funds receives the combined amount at the start of the next round, with no list of payers. Deferred levies stay open until you pay or the Mayor catches them with an audit. Audit fines start at ₹25 and double every time you are caught (₹25 → ₹50 → ₹100 → ₹200…) across the entire match, even when the Mayor changes.</p></details>
         </>}
       </div>
     </CityModal>}
