@@ -3,7 +3,7 @@ import type { GameState, Player } from "./types";
 
 export const GANGSTER_WORTH_LIMIT = 500;
 export const GANGSTER_DEED_LIMIT = 5;
-export const DEMAND_LIMIT = 150;
+export const DEMAND_LIMIT = 250;
 export const ARREST_FINE = 550;
 export const MISSED_ARREST_COST = 100;
 
@@ -13,9 +13,7 @@ export interface GangsterDemand {
   propertyId: number;
   amount: number;
   lastTurn: number;
-  sentTurn?: number;
   replyByTurn?: number;
-  final?: true;
 }
 
 export interface GangsterState {
@@ -110,23 +108,21 @@ export function gangsterDeeds(state: GameState) {
   }).map(([position]) => Number(position));
 }
 
-export function gangsterDemandTerms(state: GameState, propertyId: number) {
+export function gangsterDemandTarget(state: GameState, propertyId: number) {
   const wanted = state.gangster?.wanted, desk = state.mayor;
   if (!wanted || !desk || !gangsterDeeds(state).includes(propertyId)) return;
   const targetId = state.properties[propertyId]!.ownerId!;
-  if ((wanted.protectedUntil?.[targetId] ?? 0) >= desk.round) return;
-  const refusal = wanted.refused.find(entry => entry.propertyId === propertyId && validGangsterDemand(state, entry));
-  if (!refusal) return { targetId };
-  if (refusal.final || turns(state, wanted.playerId) <= (refusal.sentTurn ?? refusal.lastTurn - 1)) return;
-  return { targetId, finalAmount: Math.ceil(refusal.amount * 3 / 2) };
+  if ((wanted.protectedUntil?.[targetId] ?? 0) < desk.round) return targetId;
 }
 
-export function recordGangsterRefusal(state: GameState, demand: GangsterDemand) {
+export function resolveGangsterRefusal(state: GameState, demand: GangsterDemand) {
   const wanted = state.gangster!.wanted!;
+  const round = state.mayor!.round;
+  // A demand from an older save may have been sent while its capture slot was on cooldown.
+  if (!gangsterCaptureAvailable(state)) return { ...wanted, demand: undefined, refused: [] };
   return {
-    ...wanted, demand: undefined,
-    refused: [...wanted.refused.filter(entry => entry.propertyId !== demand.propertyId),
-      { ...demand, lastTurn: turns(state, wanted.playerId) + 2 }]
+    ...wanted, demand: undefined, refused: [], captureRound: round,
+    captures: { ...wanted.captures, [demand.propertyId]: demand.targetId }
   };
 }
 
@@ -139,12 +135,11 @@ export const validGangsterDemand = (state: GameState, demand: GangsterDemand) =>
     state.properties[demand.propertyId]?.ownerId === demand.targetId &&
     gangsterDeeds(state).includes(demand.propertyId)
 );
+export const gangsterCaptureAvailable = (state: GameState) =>
+  Boolean(state.mayor && state.gangster?.wanted && state.mayor.round - (state.gangster.wanted.captureRound ?? -2) >= 2);
 export const canDemand = (state: GameState, id: string) => gangsterStable(state) && state.activePlayerId === id &&
   isWanted(state, id) && live(state).some(p => p.id === id && !p.inJail) &&
-  !state.gangster?.wanted?.demand && demandsRemaining(state) > 0;
-export const canCapture = (state: GameState, id: string) => gangsterStable(state) && state.activePlayerId === id &&
-  isWanted(state, id) && live(state).some(p => p.id === id && !p.inJail) &&
-  state.mayor!.round - (state.gangster!.wanted!.captureRound ?? -2) >= 2;
+  gangsterCaptureAvailable(state) && !state.gangster?.wanted?.demand && demandsRemaining(state) > 0;
 
 export function arrestOfficer(state: GameState) {
   const wanted = state.gangster?.wanted;
@@ -179,7 +174,7 @@ export function reconcileGangster(state: GameState) {
   if (state.rentClaim?.ownerId === wanted.playerId && wanted.captures[state.rentClaim.propertyId] &&
     state.properties[state.rentClaim.propertyId]?.ownerId !== wanted.captures[state.rentClaim.propertyId]) reassignCapturedClaim(state);
   wanted.captures = Object.fromEntries(Object.entries(wanted.captures).filter(([id, owner]) => state.properties[Number(id)]?.ownerId === owner));
-  wanted.refused = wanted.refused.filter(demand => validGangsterDemand(state, demand));
+  if (wanted.refused.length) wanted.refused = [];
   if (wanted.demand && !validGangsterDemand(state, wanted.demand)) wanted.demand = undefined;
 }
 

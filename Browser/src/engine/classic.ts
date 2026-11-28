@@ -2,9 +2,9 @@ import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, getTile, isPurcha
 import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
 import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
-  ARREST_FINE, DEMAND_LIMIT, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canCapture, canDemand, canGangsterTravel,
-  capturedBy, gangsterDemandTerms, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
-  reconcileGangster, recordGangsterRefusal, validGangsterDemand, warrantVoters
+  ARREST_FINE, DEMAND_LIMIT, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
+  capturedBy, gangsterDemandTarget, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
+  reconcileGangster, resolveGangsterRefusal, validGangsterDemand, warrantVoters
 } from "./gangster";
 import type { GangsterAction } from "./gangster";
 import { formatRupees as money, roundRupees as cents } from "./currency";
@@ -562,18 +562,15 @@ class Table {
       return;
     }
     if (action.type === "GANGSTER_DEMAND") {
-      const terms = gangsterDemandTerms(this.s, action.propertyId);
-      requireRule(canDemand(this.s, player.id) && terms, "That deed is unavailable for a demand this turn.");
-      const { targetId, finalAmount } = terms;
+      const targetId = gangsterDemandTarget(this.s, action.propertyId);
+      requireRule(canDemand(this.s, player.id) && targetId, "That deed is unavailable for a demand this turn.");
       const amount = action.amount;
-      const final = finalAmount !== undefined;
-      requireRule(final ? amount === finalAmount : Number.isSafeInteger(amount) && amount > 0 && amount <= DEMAND_LIMIT,
-        final ? `The final demand for this deed is ${money(finalAmount)}.` : `Enter a first demand from ₹1 to ${money(DEMAND_LIMIT)}.`);
-      const sentTurn = desk.seats[player.id]!.turns;
+      requireRule(Number.isSafeInteger(amount) && amount > 0 && amount <= DEMAND_LIMIT,
+        `Enter a demand from ₹1 to ${money(DEMAND_LIMIT)}.`);
       wanted.demandRounds = [...wanted.demandRounds.filter(round => round >= desk.round - 1), desk.round];
       wanted.demand = { id: this.s.nextEventId, targetId, propertyId: action.propertyId, amount,
-        sentTurn, lastTurn: sentTurn + 1, replyByTurn: desk.seats[targetId]!.turns + 1, ...(final ? { final: true } : {}) };
-      this.event(`${player.name} sent a ${final ? "final demand" : "demand"} for ${money(amount)} to ${this.player(targetId).name} over ${getTile(action.propertyId, 40, this.s.city).name}.`,
+        lastTurn: desk.seats[player.id]!.turns + 1, replyByTurn: desk.seats[targetId]!.turns + 1 };
+      this.event(`${player.name} demanded ${money(amount)} from ${this.player(targetId).name} over ${getTile(action.propertyId, 40, this.s.city).name}.`,
         "civic", { civic: "policy", playerId: player.id, position: action.propertyId });
       return;
     }
@@ -584,25 +581,16 @@ class Table {
         requireRule(classicSpendableCash(this.s, player.id) >= demand.amount, "There is not enough unreserved cash for this demand.");
         this.pay(player.id, wanted.playerId, demand.amount, "to settle a Gangster demand");
         wanted.protectedUntil = { ...wanted.protectedUntil, [player.id]: desk.round + 1 };
-        wanted.refused = wanted.refused.filter(entry => entry.targetId !== player.id);
         wanted.demand = undefined;
       } else {
-        gang.wanted = recordGangsterRefusal(this.s, demand);
-        const consequence = demand.final ? "Its rent can now be captured." : "A final demand can follow on a later turn.";
-        this.event(`${player.name} refused the demand for ${getTile(demand.propertyId, 40, this.s.city).name}. ${consequence}`, "civic", { civic: "policy", playerId: player.id, position: demand.propertyId });
+        gang.wanted = resolveGangsterRefusal(this.s, demand);
+        const consequence = gang.wanted.captures[demand.propertyId]
+          ? `${this.player(wanted.playerId).name} now collects its rent.` : "The Gangster has already used this round’s capture.";
+        this.event(`${player.name} refused the demand for ${getTile(demand.propertyId, 40, this.s.city).name}. ${consequence}`, "civic", { civic: "policy", playerId: wanted.playerId, recipientId: player.id, position: demand.propertyId });
       }
       return;
     }
-    if (action.type === "GANGSTER_CAPTURE") {
-      const demand = wanted.refused.find(entry => entry.id === action.demandId);
-      requireRule(canCapture(this.s, player.id) && demand?.final && validGangsterDemand(this.s, demand), "The owner must refuse the final demand before you can capture rent.");
-      wanted.captureRound = desk.round;
-      wanted.captures[demand.propertyId] = demand.targetId;
-      wanted.refused = wanted.refused.filter(entry => entry.propertyId !== demand.propertyId);
-      this.event(`${player.name} captured the rent from ${getTile(demand.propertyId, 40, this.s.city).name}.`, "civic",
-        { civic: "policy", playerId: player.id, position: demand.propertyId });
-      return;
-    }
+    requireRule(action.type !== "GANGSTER_CAPTURE", "Refusing a demand now captures the rent automatically.");
     requireRule(wanted.playerId === action.wantedId, "This warrant refers to an earlier case.");
     if (action.type === "GANGSTER_WARRANT") {
       requireRule(warrantVoters(this.s).some(voter => voter.id === player.id) && !wanted.warrantVotes.includes(player.id), "This seat cannot vote again on the warrant.");

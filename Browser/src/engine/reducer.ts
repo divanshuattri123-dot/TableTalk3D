@@ -1,4 +1,4 @@
-import { newGangsterState, reconcileGangster, recordGangsterRefusal, updateGangsterQualification, validGangsterDemand } from "./gangster";
+import { newGangsterState, reconcileGangster, resolveGangsterRefusal, updateGangsterQualification, validGangsterDemand } from "./gangster";
 import { availableCityFunds, FALSE_REPORT_FINE, newCityFinance, nextMayorFine, reportableMayors } from "./cityFinance";
 import {
   cityText,
@@ -2114,8 +2114,10 @@ function reduceMayorClassic(state: GameState, action: GameAction): GameState {
     if (gang && demand?.replyByTurn !== undefined && demand.targetId === state.activePlayerId &&
         (next.mayor?.seats[demand.targetId]?.turns ?? 0) >= demand.replyByTurn && validGangsterDemand(next, demand)) {
       const tile = getTile(demand.propertyId, next.boardSize, next.city);
-      const consequence = demand.final ? "Its rent can now be captured." : "A final demand can follow on a later turn.";
-      next = civicEvent({ ...next, gangster: { ...gang, wanted: recordGangsterRefusal(next, demand) } },
+      const wanted = resolveGangsterRefusal(next, demand);
+      const consequence = wanted.captures[demand.propertyId]
+        ? `${playerName(next, wanted.playerId)} now collects its rent.` : "The Gangster has already used this round’s capture.";
+      next = civicEvent({ ...next, gangster: { ...gang, wanted } },
         `${playerName(next, demand.targetId)} ended their turn without answering the demand for ${tile.name}. ${consequence}`,
         "policy", { playerId: demand.targetId, position: demand.propertyId });
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, reduceGame } from "./reducer";
 import { advanceCityRound, cityPublicCash, nextMayor, recordRent } from "./mayor";
-import { canBecomeGangster, capturedBy, gangsterDemandTerms, gangsterJailFee, mustAttemptArrest, updateGangsterQualification } from "./gangster";
+import { canBecomeGangster, canDemand, capturedBy, demandsRemaining, gangsterDemandTarget, gangsterJailFee, mustAttemptArrest, updateGangsterQualification } from "./gangster";
 import { nextBotAction } from "./bots";
 import type { GameAction, GameState, Player } from "./types";
 import { planPresentation } from "../presentation/plan";
@@ -44,15 +44,6 @@ function demand(s:GameState, propertyId:number, amount=120) {
 function refuse(s:GameState) {
   const d=s.gangster!.wanted!.demand!;
   return act(s,{type:"GANGSTER_REPLY",playerId:d.targetId,demandId:d.id,pay:false});
-}
-function take(s:GameState,propertyId:number) {
-  const d=s.gangster!.wanted!.refused.find(entry=>entry.propertyId===propertyId)!;
-  return act(s,{type:"GANGSTER_CAPTURE",playerId:"b",demandId:d.id});
-}
-function finalDemand(s: GameState, propertyId: number) {
-  const amount = gangsterDemandTerms(s, propertyId)?.finalAmount;
-  expect(amount).toBeDefined();
-  return demand(s, propertyId, amount);
 }
 function land(s:GameState,id:string,dice: [number,number]) {
   const rolling=act(turn(s,id),{type:"ROLL",playerId:id,dice});
@@ -114,15 +105,10 @@ describe("Gangster comeback",()=>{
   it("holds three captured deeds under the two-round cooldown and receives an entire hotel rent without tax",()=>{
     let s=deed(deed(deed(wanted(),1,"a"),3,"a"),39,"a",5);
     s=refuse(demand(s,1));
-    s=take(refuse(finalDemand(gangsterTurn(s,2),1)),1);
-    s=refuse(demand(s,3));
-    s=refuse(finalDemand(gangsterTurn(s,3),3));
-    const blocked=reduceGame(s,{type:"GANGSTER_CAPTURE",playerId:"b",demandId:s.gangster!.wanted!.refused[0]!.id});
+    const blocked=reduceGame(gangsterTurn(s,2),{type:"GANGSTER_DEMAND",playerId:"b",propertyId:3,amount:100});
     expect(blocked.notice).toBeTruthy();
-    s=take(gangsterTurn(s,4),3);
-    s=refuse(demand(s,39));
-    s=refuse(finalDemand(gangsterTurn(s,5),39));
-    s=take(gangsterTurn(s,6),39);
+    s=refuse(demand(gangsterTurn(s,3),3));
+    s=refuse(demand(gangsterTurn(s,5),39));
     expect(Object.keys(s.gangster!.wanted!.captures)).toHaveLength(3);
     expect(s.properties[39]?.ownerId).toBe("a");
     expect(capturedBy(s,39)).toBe("b");
@@ -151,46 +137,46 @@ describe("Gangster comeback",()=>{
   });
 
   it("limits three demands and keeps payment, refusals and deadlines independent",()=>{
-    let s=deed(deed(deed(wanted(),1,"a"),3,"a"),6,"c");
-    s=refuse(demand(s,1));
-    s=refuse(demand(s,3));
-    s=demand(s,6,150);
+    let s=deed(deed(wanted(),1,"a"),6,"c");
+    s.gangster!.wanted!.demandRounds = [1];
+    expect(reduceGame(s,{type:"GANGSTER_DEMAND",playerId:"b",propertyId:1,amount:251}).notice).toBeTruthy();
+    s=demand(s,1,250);
     const before=p(s,"b").cash;
+    s=act(s,{type:"GANGSTER_REPLY",playerId:"a",demandId:s.gangster!.wanted!.demand!.id,pay:true});
+    expect(p(s,"b").cash).toBe(before+250);
+    s=demand(s,6,50);
     s=act(s,{type:"GANGSTER_REPLY",playerId:"c",demandId:s.gangster!.wanted!.demand!.id,pay:true});
-    expect(p(s,"b").cash).toBe(before+150);
-    expect(reduceGame(round(s,2),{type:"GANGSTER_DEMAND",playerId:"b",propertyId:6,amount:119}).notice).toBeTruthy();
-    expect(demand(round(s,3),6).gangster?.wanted?.demandRounds).toEqual([3]);
+    expect(demandsRemaining(s)).toBe(0);
+    expect(canDemand(gangsterTurn(s,2),"b")).toBe(false);
+    expect(demand(gangsterTurn(s,3),6).gangster?.wanted?.demandRounds).toEqual([3]);
   });
 
-  it("requires two warnings on different turns and makes an unanswered demand a refusal", () => {
-    let s = demand(deed(wanted(), 6, "c"), 6, 120);
-    const endOwnerTurn = (state: GameState) =>
-      act({ ...turn(state, "c"), phase: "awaitingEndTurn" }, { type: "END_TURN", playerId: "c" });
-    s = endOwnerTurn(s);
-    expect(s.gangster!.wanted!.demand).toBeUndefined();
-    const first = s.gangster!.wanted!.refused[0]!;
-    expect(first.final).toBeUndefined();
-    expect(reduceGame(turn(s,"b"), { type: "GANGSTER_CAPTURE", playerId: "b", demandId: first.id }).notice).toBeTruthy();
-    expect(gangsterDemandTerms(s,6)).toBeUndefined();
-
-    s = gangsterTurn(s,2);
-    expect(gangsterDemandTerms(s,6)?.finalAmount).toBe(180);
-    expect(reduceGame(s, { type: "GANGSTER_DEMAND", playerId: "b", propertyId: 6, amount: 120 }).notice).toBeTruthy();
-    s = endOwnerTurn(finalDemand(s,6));
-    expect(s.gangster!.wanted!.refused[0]!).toMatchObject({ final: true, amount: 180 });
-    expect(capturedBy(take(gangsterTurn(s,3),6),6)).toBe("b");
+  it("captures rent on the first refusal even when it is no longer the Gangster's turn", () => {
+    const s = turn(demand(deed(wanted(),6,"c"),6,120),"a");
+    const declined = refuse(s);
+    expect(declined.activePlayerId).toBe("a");
+    expect(declined.gangster!.wanted!.demand).toBeUndefined();
+    expect(capturedBy(declined,6)).toBe("b");
+    expect(declined.properties[6]!.ownerId).toBe("c");
+    expect(capturedBy(s,6)).toBeUndefined();
   });
 
-  it("protects the payer's whole portfolio and clears earlier refusals after payment", () => {
-    let s = refuse(demand(deed(deed(wanted(),6,"c"),8,"c"),6));
-    s = finalDemand(gangsterTurn(s,2),6);
+  it("captures the outstanding ransom deed if its owner ends their turn without answering", () => {
+    const s = demand(deed(wanted(),6,"c"),6,120);
+    const next = act({ ...turn(s,"c"), phase:"awaitingEndTurn" }, { type:"END_TURN", playerId:"c" });
+    expect(next.gangster!.wanted!.demand).toBeUndefined();
+    expect(capturedBy(next,6)).toBe("b");
+  });
+
+  it("protects the payer's whole portfolio without consuming a capture", () => {
+    let s = demand(deed(deed(wanted(),6,"c"),8,"c"),6,250);
     const id = s.gangster!.wanted!.demand!.id;
     const before = p(s,"b").cash;
     s = act(s,{type:"GANGSTER_REPLY",playerId:"c",demandId:id,pay:true});
-    expect(p(s,"b").cash).toBe(before+180);
-    expect(s.gangster!.wanted!.refused).toEqual([]);
-    expect(gangsterDemandTerms(gangsterTurn(s,3),8)).toBeUndefined();
-    expect(gangsterDemandTerms(gangsterTurn(s,4),8)).toEqual({targetId:"c"});
+    expect(p(s,"b").cash).toBe(before+250);
+    expect(s.gangster!.wanted!.captureRound).toBeUndefined();
+    expect(gangsterDemandTarget(gangsterTurn(s,2),8)).toBeUndefined();
+    expect(gangsterDemandTarget(gangsterTurn(s,3),8)).toBe("c");
   });
 
   it("makes AI pay a credible demand on a developed deed and decline an overpriced one", () => {
@@ -215,9 +201,7 @@ describe("Gangster comeback",()=>{
   });
 
   it("enforces the warrant, charges the miss once, then arrests without changing the unrelated active turn",()=>{
-    let s=refuse(demand(deed(wanted(),39,"a",5),39));
-    s=take(refuse(finalDemand(gangsterTurn(s,2),39)),39);
-    s=turn(s,"a");
+    let s=turn(refuse(demand(deed(wanted(),39,"a",5),39)),"a");
     s=act(s,{type:"GANGSTER_WARRANT",playerId:"c",wantedId:"b"});
     expect(mustAttemptArrest(s,"a")).toBe(true);
     expect(reduceGame(s,{type:"ROLL",playerId:"a",dice:[1,2]}).notice).toBeTruthy();
@@ -225,7 +209,7 @@ describe("Gangster comeback",()=>{
     s=act(s,arrest(s,3));
     expect(p(s,"a").cash).toBe(before-100);
     expect(reduceGame(s,arrest(s,4)).notice).toBeTruthy();
-    s=land(cash(round(s,3),"c",{cash:4000,position:36}),"c",[1,2]);
+    s=land(cash(round(s,2),"c",{cash:4000,position:36}),"c",[1,2]);
     expect(s.rentClaim?.ownerId).toBe("b");
     s=cash(s,"b",{cash:800});
     s=act(s,arrest(s,4));
