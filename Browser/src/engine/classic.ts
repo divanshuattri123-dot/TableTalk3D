@@ -2,7 +2,7 @@ import { BOARD, colorGroupTiles, getBoard, getPurchasableTile, getTile, isPurcha
 import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
 import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
-  ARREST_FINE, DEMAND_LIMIT, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
+  ARREST_FINE, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
   capturedBy, gangsterDemandTarget, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
   reconcileGangster, resolveGangsterRefusal, validGangsterDemand, warrantVoters
 } from "./gangster";
@@ -565,8 +565,7 @@ class Table {
       const targetId = gangsterDemandTarget(this.s, action.propertyId);
       requireRule(canDemand(this.s, player.id) && targetId, "That deed is unavailable for a demand this turn.");
       const amount = action.amount;
-      requireRule(Number.isSafeInteger(amount) && amount > 0 && amount <= DEMAND_LIMIT,
-        `Enter a demand from ₹1 to ${money(DEMAND_LIMIT)}.`);
+      requireRule(Number.isSafeInteger(amount) && amount > 0, "Enter a positive whole-rupee amount.");
       wanted.demandRounds = [...wanted.demandRounds.filter(round => round >= desk.round - 1), desk.round];
       wanted.demand = { id: this.s.nextEventId, targetId, propertyId: action.propertyId, amount,
         lastTurn: desk.seats[player.id]!.turns + 1, replyByTurn: desk.seats[targetId]!.turns + 1 };

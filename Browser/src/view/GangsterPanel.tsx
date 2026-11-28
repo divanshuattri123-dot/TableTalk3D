@@ -3,7 +3,7 @@ import { getBoard, getTile, isPurchasableTile } from "../engine/board";
 import { classicSpendableCash } from "../engine/classic";
 import { formatRupees as money } from "../engine/currency";
 import {
-  ARREST_FINE, DEMAND_LIMIT, GANGSTER_DEED_LIMIT, GANGSTER_WORTH_LIMIT, MISSED_ARREST_COST, arrestOfficer, canAttemptArrest, canBecomeGangster,
+  ARREST_FINE, GANGSTER_DEED_LIMIT, GANGSTER_WORTH_LIMIT, MISSED_ARREST_COST, arrestOfficer, canAttemptArrest, canBecomeGangster,
   canDemand, canGangsterTravel, capturedBy, demandsRemaining, gangsterCaptureAvailable, gangsterDeeds, gangsterDemandTarget,
   gangsterStable, mustAttemptArrest, warrantMajority, warrantVoters, warrantVotes
 } from "../engine/gangster";
@@ -99,8 +99,8 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
           <option value="">Choose a rival deed</option>
           {districtDeeds.map(id => <option key={id} value={id}>{property(id)} · {name(game.properties[id]!.ownerId!)}</option>)}
         </select></label>
-        <label>Demand amount ₹<input type="number" min="1" max={DEMAND_LIMIT} step="1" value={amount} onChange={event => setAmount(event.target.value)} /></label>
-        <button type="submit" disabled={!stable || !districtDeeds.includes(Number(deed)) || !Number.isInteger(Number(amount)) || Number(amount) < 1 || Number(amount) > DEMAND_LIMIT}>
+        <label>Demand amount ₹<input type="number" min="1" step="1" value={amount} onChange={event => setAmount(event.target.value)} /></label>
+        <button type="submit" disabled={!stable || !districtDeeds.includes(Number(deed)) || !Number.isSafeInteger(Number(amount)) || Number(amount) < 1}>
           Send demand
         </button>
       </form>}

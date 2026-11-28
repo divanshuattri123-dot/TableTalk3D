@@ -139,7 +139,8 @@ describe("Gangster comeback",()=>{
   it("limits three demands and keeps payment, refusals and deadlines independent",()=>{
     let s=deed(deed(wanted(),1,"a"),6,"c");
     s.gangster!.wanted!.demandRounds = [1];
-    expect(reduceGame(s,{type:"GANGSTER_DEMAND",playerId:"b",propertyId:1,amount:251}).notice).toBeTruthy();
+    expect(reduceGame(s,{type:"GANGSTER_DEMAND",playerId:"b",propertyId:1,amount:0}).notice).toBeTruthy();
+    expect(reduceGame(s,{type:"GANGSTER_DEMAND",playerId:"b",propertyId:1,amount:50.5}).notice).toBeTruthy();
     s=demand(s,1,250);
     const before=p(s,"b").cash;
     s=act(s,{type:"GANGSTER_REPLY",playerId:"a",demandId:s.gangster!.wanted!.demand!.id,pay:true});
@@ -152,7 +153,10 @@ describe("Gangster comeback",()=>{
   });
 
   it("captures rent on the first refusal even when it is no longer the Gangster's turn", () => {
-    const s = turn(demand(deed(wanted(),6,"c"),6,120),"a");
+    const s = turn(demand(deed(wanted(),6,"c"),6,5000),"a");
+    expect(s.gangster!.wanted!.demand!.amount).toBe(5000);
+    const maxQuote = demand(deed(wanted(),6,"c"),6,Number.MAX_SAFE_INTEGER);
+    expect(maxQuote.eventLog[0]!.text).toContain("₹9,00,71,99,25,47,40,991");
     const declined = refuse(s);
     expect(declined.activePlayerId).toBe("a");
     expect(declined.gangster!.wanted!.demand).toBeUndefined();

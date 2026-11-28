@@ -1,6 +1,6 @@
 import { usesClassicRules, usesCityDecrees } from "./rules";
 import {
-  DEMAND_LIMIT, arrestOfficer, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
+  arrestOfficer, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
   capturedBy, gangsterDeeds, gangsterDemandTarget, gangsterJailFee, gangsterStable, mustAttemptArrest, validGangsterDemand, warrantVoters
 } from "./gangster";
 import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './board';
@@ -415,7 +415,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
         if (choice) {
           const target = s.players.find(player => player.id === choice.targetId)!;
           const affordable = cityPublicCash(s,target) / 5;
-          const amount = Math.max(10, Math.floor(Math.min(DEMAND_LIMIT, choice.risk * 0.7, affordable)));
+          const amount = Math.max(10, Math.floor(Math.min(choice.risk * 0.7, affordable)));
           return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
         }
       }

@@ -3,7 +3,6 @@ import type { GameState, Player } from "./types";
 
 export const GANGSTER_WORTH_LIMIT = 500;
 export const GANGSTER_DEED_LIMIT = 5;
-export const DEMAND_LIMIT = 250;
 export const ARREST_FINE = 550;
 export const MISSED_ARREST_COST = 100;
 
