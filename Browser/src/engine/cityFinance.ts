@@ -10,6 +10,7 @@ export interface CityFinance {
   budgets: Record<FinanceProgram, number>;
   mayors: string[];
   reported: Record<string, number>;
+  reviews: Record<string, number>;
   convictions: Record<string, number>;
   diverted: Record<string, number>;
   privateFeedback?: Record<string, string>;
@@ -18,10 +19,10 @@ export interface CityFinance {
 export type FinanceAction =
   | { type: "CITY_FUND_PROGRAM"; playerId: string; term: number; program: FinanceProgram; budget: number }
   | { type: "CITY_FUND_YOURSELF"; playerId: string; term: number; amount: number }
-  | { type: "CITY_REPORT_MAYOR"; playerId: string; targetId: string };
+  | { type: "CITY_REPORT_MAYOR"; playerId: string; targetId: string; expectedReview?: number };
 
 export const newCityFinance = (mayorId: string): CityFinance => ({
-  budgets: { deeds: 0, buildings: 0 }, mayors: [mayorId], reported: {}, convictions: {}, diverted: {}
+  budgets: { deeds: 0, buildings: 0 }, mayors: [mayorId], reported: {}, reviews: {}, convictions: {}, diverted: {}
 });
 
 export const proposedAuctionFunds = (state: GameState) =>

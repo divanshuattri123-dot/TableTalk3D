@@ -1614,9 +1614,14 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
         return reject(state, "You can report one eligible current or former Mayor per round.");
       }
       const target = action.targetId;
+      const previousReview = finance.reviews?.[target] ?? 0;
+      if (action.expectedReview !== undefined && action.expectedReview !== previousReview) {
+        return reject(state, "That Mayor was just reviewed. Check the latest result before filing again.");
+      }
       const amount = finance.diverted[target] ?? 0;
       const reported = { ...finance.reported, [id]: desk.round };
-      const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported } } };
+      const reviews = { ...finance.reviews, [target]: previousReview + 1 };
+      const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported, reviews } } };
       if (!amount) return civicEvent(
         makePayment(caseState, id, "bank", FALSE_REPORT_FINE, "for an unsubstantiated Mayor report", "city"),
         `${player.name} reported ${playerName(state,target)}. The books were clear. ${player.name} must pay ${formatRupees(FALSE_REPORT_FINE)}.`,
@@ -1628,7 +1633,7 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       delete diverted[target];
       delete privateFeedback[target];
       const convictions = { ...finance.convictions, [target]: (finance.convictions[target] ?? 0) + 1 };
-      const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, diverted, privateFeedback, convictions } } };
+      const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, reviews, diverted, privateFeedback, convictions } } };
       return civicEvent(
         makePayment(settled, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city"),
         `${playerName(state,target)} was found guilty. City Hall ordered ${formatRupees(amount)} returned plus a ${formatRupees(fine)} fine.`,

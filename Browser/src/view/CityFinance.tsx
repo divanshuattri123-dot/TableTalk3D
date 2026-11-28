@@ -12,7 +12,7 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
   const [budgets, setBudgets] = useState<Partial<Record<FinanceProgram,string>>>({});
   const [withdrawal, setWithdrawal] = useState("");
   const [reportedMayor, setReportedMayor] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [review, setReview] = useState<number>();
   const desk = game.mayor, finance = desk?.finance;
   if (!desk || !finance) return null;
   const inOffice = localId === desk.mayorId;
@@ -60,18 +60,18 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
     {local && targets.length > 0 && <div className="city-finance-report">
       <h4>Report a Mayor</h4>
       <p>A clean audit costs the reporter {money(FALSE_REPORT_FINE)}. One report per player per round.</p>
-      <label>Mayor to report<select value={reportedMayor} onChange={event => { setReportedMayor(event.target.value); setConfirm(false); }}>
+      <label>Mayor to report<select value={reportedMayor} onChange={event => { setReportedMayor(event.target.value); setReview(undefined); }}>
         <option value="">Choose a Mayor</option>
         {targets.map(player => <option key={player.id} value={player.id}>{player.name}{player.id === desk.mayorId ? " · current" : " · former"}</option>)}
       </select></label>
       <div className="city-actions">
-        {confirm ? <>
+        {review !== undefined ? <>
           <button type="button" disabled={!reportsAvailable || !candidate} onClick={() => {
             if (!candidate) return;
-            if (sendAction({type:"CITY_REPORT_MAYOR",playerId:localId,targetId:candidate.id}) !== false) setConfirm(false);
+            if (sendAction({type:"CITY_REPORT_MAYOR",playerId:localId,targetId:candidate.id,expectedReview:review}) !== false) setReview(undefined);
           }}>Confirm report</button>
-          <button type="button" className="city-secondary" onClick={() => setConfirm(false)}>Cancel</button>
-        </> : <button type="button" disabled={!reportsAvailable || !candidate} onClick={() => setConfirm(true)}>
+          <button type="button" className="city-secondary" onClick={() => setReview(undefined)}>Cancel</button>
+        </> : <button type="button" disabled={!reportsAvailable || !candidate} onClick={() => setReview(finance.reviews?.[reportedMayor] ?? 0)}>
           {finance.reported[localId] === desk.round ? "Report used this round" : "Report Mayor"}
         </button>}
       </div>

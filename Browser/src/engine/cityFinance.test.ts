@@ -125,6 +125,15 @@ describe("City Hall funds",()=>{
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
   });
 
+  it("rejects a simultaneous report filed against a stale audit without charging a fine", () => {
+    const dirty=draw(room(),75);
+    const checked=apply(dirty,{type:"CITY_REPORT_MAYOR",playerId:"b",targetId:"a",expectedReview:0});
+    const stale=reduceGame(checked,{type:"CITY_REPORT_MAYOR",playerId:"c",targetId:"a",expectedReview:0});
+    expect(stale.notice).toContain("just reviewed");
+    expect(stale.mayor?.finance?.reported.c).toBeUndefined();
+    expect(cash(stale,"c")).toBe(cash(checked,"c"));
+  });
+
   it("charges ₹200 for a clean report and keeps unpaid restitution in the debt queue",()=>{
     const initial=room();
     let clean=report(initial,"b");
