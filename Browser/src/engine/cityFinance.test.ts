@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { nextBotAction } from "./bots";
 import { createInitialState, reduceGame } from "./reducer";
 import { advanceCityRound, cityAuctionBacking, mayorCanGrantLoan, newTerm, projectCityState } from "./mayor";
-import { availableCityFunds, cityPrice, nextMayorFine } from "./cityFinance";
+import { availableCityFunds, cityPrice, nextMayorFine, reportableMayors } from "./cityFinance";
 import { cityTileEffect } from "../view/palette";
 import type { GameAction, GameState, Player } from "./types";
 
@@ -144,6 +145,28 @@ describe("City Hall funds",()=>{
     expect(clean.phase).toBe("awaitingDebt");
     expect(clean.debts?.[0]).toMatchObject({playerId:"a",amount:260,city:true});
     expect(clean.mayor?.treasury).toBe(240);
+    expect(mayorCanGrantLoan(clean,"a",240)).toBe(false);
+    expect(reduceGame(clean,{type:"CITY_GRANT_LOAN",playerId:"a",term:1,targetId:"a",amount:240}).notice).toBeTruthy();
+  });
+
+  it("keeps negative debt balances aligned with public debt without leaking private withdrawals",()=>{
+    let s=player(room(),"a",{cash:100});
+    s=draw(s,200);
+    s={...s,phase:"awaitingDebt",players:s.players.map(p=>p.id==="a"?{...p,cash:-200}:p),
+      debts:[{playerId:"a",creditorId:"b",amount:200,reason:"rent",rent:true}]};
+    expect(projectCityState(s,"b").players.find(p=>p.id==="a")?.cash).toBe(-200);
+    expect(projectCityState(s,undefined).players.find(p=>p.id==="a")?.cash).toBe(-200);
+  });
+
+  it("records rotated Mayors in newTerm and floors paise balances for AI Mayor self-loans",()=>{
+    const rotated=newTerm(room().mayor!,"b");
+    expect(rotated.finance?.mayors).toEqual(["a","b"]);
+    expect(reportableMayors({...room(),mayor:rotated},"c").map(p=>p.id)).toEqual(["a","b"]);
+    let ai=player(budget(room(),"buildings",12.5),"a",{bot:true,botLevel:"pro",cash:112.5});
+    expect(availableCityFunds(ai)).toBe(387.5);
+    const action=nextBotAction(ai);
+    expect(action).toMatchObject({type:"CITY_GRANT_LOAN",playerId:"a",targetId:"a"});
+    expect(Number.isSafeInteger(action?.type==="CITY_GRANT_LOAN"?action.amount:NaN)).toBe(true);
   });
 
   it("gives captured deeds visual priority while maintaining purple and black for ordinary permits",()=>{

@@ -201,9 +201,10 @@ const maskedTaxPaid = (seat?: CitySeat) =>
   (seat?.privateTaxPaid ?? 0) + (seat?.bills.reduce((sum, bill) => sum + (bill.status === "paid" ? bill.amount : 0), 0) ?? 0);
 
 export function cityPublicCash(state: GameState, player: Player) {
+  if (player.cash < 0) return player.cash;
   const diverted = state.mayor?.finance?.diverted[player.id] ?? 0;
   const estimate = roundRupees(player.cash + maskedTaxPaid(state.mayor?.seats[player.id]) - diverted);
-  return player.cash >= 0 ? Math.max(0, estimate) : estimate;
+  return Math.max(0, estimate);
 }
 
 export function cityLoanAvailable(state: GameState, playerId: string) {
@@ -236,8 +237,12 @@ export function nextMayor(state: GameState, after: string) {
 }
 
 export function newTerm(desk: CityDesk, mayorId: string): CityDesk {
+  const finance = desk.finance && mayorId && !desk.finance.mayors.includes(mayorId)
+    ? { ...desk.finance, mayors: [...desk.finance.mayors, mayorId] }
+    : desk.finance;
   return {
     ...desk, mayorId, term: desk.term + 1, termStart: desk.round,
+    ...(finance ? { finance } : {}),
     auditUsed: undefined, auditsUsed: undefined, tip: undefined, proposalUsed: undefined, proposal: undefined,
     ...(desk.office && mayorId !== desk.mayorId ? { office: {} } : {})
   };
@@ -291,8 +296,8 @@ export function advanceCityRound(state: GameState): GameState {
     proposal = undefined;
   }
   const advanced: CityDesk = { ...desk, round, seats, proposal, policy, pendingRoundAdvance: undefined };
-  return updateGangsterQualification({ ...state, mayor: round - desk.termStart >= 2 ? newTerm(advanced, nextMayor(state, desk.mayorId)) : advanced },
-    player => cityPublicCash(state, player));
+  const nextState = { ...state, mayor: round - desk.termStart >= 2 ? newTerm(advanced, nextMayor(state, desk.mayorId)) : advanced };
+  return updateGangsterQualification(nextState, player => cityPublicCash(nextState, player));
 }
 
 export function nextCityTurn(state: GameState, actor: string, nextId: string): GameState {
@@ -387,6 +392,7 @@ export function mayorCanGrantLoan(state: GameState, targetId: string, amount: nu
   const account = desk?.seats[targetId];
   if (!desk?.office || !player || !account || state.phase === "lobby" || state.phase === "gameOver") return false;
   return Number.isSafeInteger(amount) && amount > 0 && amount <= availableCityFunds(state) &&
+    !state.debts?.some(debt => debt.playerId === targetId && debt.city) &&
     Number.isSafeInteger(cityLoanBalance(state, targetId) + cityLoanTotal(amount)) &&
     (account.loanDue === undefined || player.cash < 0 || state.debts?.some(debt => debt.playerId === targetId) === true);
 }

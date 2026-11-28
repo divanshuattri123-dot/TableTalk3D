@@ -153,4 +153,16 @@ describe("Gangster comeback",()=>{
     expect(s.debts?.[0]).toMatchObject({playerId:"b",amount:340,city:true});
     expect(s.gangster?.wanted).toBeUndefined();
   });
+
+  it("evaluates Gangster qualification after crediting the incoming Mayor's ₹100 stipend at term rotation",()=>{
+    let s=cash(cash(room(),"b",{cash:250}),"c",{cash:280});
+    s={...s,mayor:{...s.mayor!,round:2,termStart:1},gangster:{...s.gangster!,qualifying:{c:1}}};
+    for(const id of ["a","b","c"]) {
+      s=act({...turn(s,id),phase:"awaitingEndTurn"},{type:"END_TURN",playerId:id});
+    }
+    expect(s.mayor?.mayorId).toBe("b");
+    expect(p(s,"b").cash).toBe(350);
+    expect(s.gangster?.qualifying.c).toBe(2);
+    expect(canBecomeGangster(turn(s,"c"),"c")).toBe(true);
+  });
 });

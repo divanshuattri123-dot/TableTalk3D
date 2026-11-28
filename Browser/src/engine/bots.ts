@@ -468,7 +468,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       const rivals=desk.tip?.map(id=>s.players.find(p=>p.id===id && !p.bankrupt)).filter(p=>p!==undefined);
             const missFine = desk.higherTax ? nextAuditMiss(desk.seats[mayor.id]).fine : 25;
       if(rivals?.length && mayor.cash>=Math.max(50, missFine * 2)){
-        const target=[...rivals].sort((a,b)=>a.cash-b.cash)[0]!;
+        const target=[...rivals].sort((a,b)=>cityPublicCash(s,a)-cityPublicCash(s,b))[0]!;
         return {type:'CITY_AUDIT',playerId:mayor.id,term,targetId:target.id};
       }
     }
@@ -480,7 +480,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       const loan = Math.min(availableCityFunds(s), mayor.botLevel === "pro"
         ? Math.max(LOAN_AMOUNT, (mayorStrategy ? strategicReserve(s, mayor, mayorStrategy) : proReserve(s, mayor)) - mayor.cash)
         : LOAN_AMOUNT);
-      const amount = mayorStrategy ? Math.floor(loan) : loan;
+      const amount = Math.floor(loan);
       if(mayor.cash<250 && mayorCanGrantLoan(s,playerId,amount))return {type:'CITY_GRANT_LOAN',playerId,term,targetId:playerId,amount};
       if (mayor.botLevel === "pro" && desk.office.lastBotSeizureTurn !== desk.seats[playerId]!.turns) {
         const collateral = getBoard(s.boardSize).filter(isPurchasableTile).filter(tile => {
@@ -525,7 +525,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       const cashLeader=reserveLevy(s);
       if(desk.policy?.kind!=="wealth" && cashLeader && cashLeader.playerId!==playerId && cityPolicyAvailable(s,'wealth'))
         return {type:'CITY_PROPOSE',playerId,term,policy:'wealth'};
-      const lowCash=s.players.filter(p=>!p.bankrupt&&p.cash<=400&&(desk.office?desk.seats[p.id]?.loanDue===undefined:!desk.seats[p.id]?.borrowed));
+      const lowCash=s.players.filter(p=>!p.bankrupt&&cityPublicCash(s,p)<=400&&(desk.office?desk.seats[p.id]?.loanDue===undefined:!desk.seats[p.id]?.borrowed));
       if(lowCash.some(p=>p.id===playerId) && cityPolicyAvailable(s,'credit'))
         return {type:'CITY_PROPOSE',playerId,term,policy:'credit'};
       if(desk.council && s.phase==='awaitingRoll'){
@@ -595,11 +595,12 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
   }
   if(s.phase==='awaitingTradeResponse'&&s.pendingTrade){
     const t=s.pendingTrade,p=bot(t.toPlayerId);if(!p)return;
-    if (p.botLevel === "pro") return proTradeResponse(projectCityState(s, p.id), p, t, legal);
-    const delta=tradeDelta(s,t,p),accept={type:'TRADE_ACCEPT',playerId:p.id,offerId:t.id} as const;
-    if(delta>=0&&(t.requestedCash<=t.offeredCash||spendable(s,p)+t.offeredCash-t.requestedCash>=100)&&legal(accept))return accept;
-    const gap=Math.max(10,Math.ceil(-delta+10)),other=s.players.find(player=>player.id===t.fromPlayerId);
-    if(!t.counterOfId&&other&&spendable(s,other)>=t.offeredCash+gap){
+    const view = s.mayor ? projectCityState(s, p.id) : s;
+    if (p.botLevel === "pro") return proTradeResponse(view, p, t, legal);
+    const delta=tradeDelta(view,t,p),accept={type:'TRADE_ACCEPT',playerId:p.id,offerId:t.id} as const;
+    if(delta>=0&&(t.requestedCash<=t.offeredCash||spendable(view,p)+t.offeredCash-t.requestedCash>=100)&&legal(accept))return accept;
+    const gap=Math.max(10,Math.ceil(-delta+10)),other=view.players.find(player=>player.id===t.fromPlayerId);
+    if(!t.counterOfId&&other&&spendable(view,other)>=t.offeredCash+gap){
       const counter:GameAction={type:'TRADE_COUNTER',playerId:p.id,previousOfferId:t.id,offerId:`ai-counter-${s.nextEventId}`,offeredCash:t.requestedCash,requestedCash:t.offeredCash+gap,offeredPropertyIds:t.requestedPropertyIds,requestedPropertyIds:t.offeredPropertyIds,offeredJailCards:t.requestedJailCards,requestedJailCards:t.offeredJailCards};
       if(legal(counter))return counter;
     }

@@ -1,4 +1,4 @@
-import { newGangsterState, reconcileGangster } from "./gangster";
+import { newGangsterState, reconcileGangster, updateGangsterQualification } from "./gangster";
 import { availableCityFunds, FALSE_REPORT_FINE, newCityFinance, nextMayorFine, reportableMayors } from "./cityFinance";
 import {
   cityText,
@@ -18,7 +18,7 @@ import { formatRupees, roundRupees } from "./currency";
 import {
   AUDIT_FINE, DUEL_VETO_COST, MAYOR_STIPEND, MAX_AUDITS_PER_TERM, CITY_CONTRACTS, CITY_CONTRACT_REWARD, CITY_POLICIES, LOAN_AMOUNT, LOAN_REPAYMENT, LOAN_REPAYMENT_TURNS, TRAIN_FARE, WHEEL_SECTIONS,
   advanceCityRound, applyCityLoanPayment, auctionCredit, bookCityLoan, canChallengeCityProject, cityAuditBills, cityAuctionBacking, cityContractReady, cityLoanAvailable, cityLoanTotal,
-  cityPolicyAvailable, cityStable, councilSpeaker, councilVoteThreshold, nextAuditFine, nextAuditMiss, mayorAuditsLeft, districtName, fortPosition, newTerm, nextCityTurn,
+  cityPolicyAvailable, cityPublicCash, cityStable, councilSpeaker, councilVoteThreshold, nextAuditFine, nextAuditMiss, mayorAuditsLeft, districtName, fortPosition, newTerm, nextCityTurn,
   MAYOR_MOVE_SPACES, PERMIT_LOCK_COUNT, cityHasSeizedDeeds, cityLoanBalance, citySeizedOwner,
   mayorCanGrantLoan, mayorCanReleaseJail, nextMayor, permitPaused, propertyPermitLocked,
   recordRent, rentRelief, reserveLevy, startCity, trainOffer, updateCitySeat
@@ -1925,6 +1925,12 @@ function afterCityAction(before: GameState, state: GameState): GameState {
     const completed = CITY_CONTRACTS[seat.contract];
     next = updateCitySeat(creditCityCash(next, player.id, CITY_CONTRACT_REWARD), player.id, record => ({ ...record, contractPaid: true }));
     next = civicEvent(next, `${player.name} completed ${completed} for ${formatRupees(CITY_CONTRACT_REWARD)}.`, "contract", { playerId: player.id, amount: CITY_CONTRACT_REWARD });
+  }
+  if (before.mayor?.round !== next.mayor?.round && next.gangster) {
+    next = updateGangsterQualification(
+      { ...next, gangster: { ...next.gangster, qualifying: before.gangster?.qualifying ?? {} } },
+      player => cityPublicCash(next, player)
+    );
   }
   const sale = before.auction && !next.auction && next.eventLog.find(event => event.id >= before.nextEventId &&
     event.position === before.auction!.propertyId && event.text.includes(" won ") && (event.amount ?? 0) >= 250);

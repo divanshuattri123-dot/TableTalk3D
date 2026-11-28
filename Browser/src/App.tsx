@@ -692,8 +692,7 @@ function Controls({
   const [tool, setTool] = useState<"build" | "trade" | "minimised-trade">();
   const showBuild = tool === "build";
   const tradeMinimised = tool === "minimised-trade";
-  const showTrade = tool === "trade" || tradeMinimised;
-  useEffect(()=>{onToolsOpen(showBuild||showTrade);return()=>onToolsOpen(false);},[showBuild,showTrade,onToolsOpen]);
+  const showTrade = tool === "trade";
   const [confirmBankruptcy, setConfirmBankruptcy] = useState(false);
   const debt = game.debts?.[0], settling = debt?.playerId === local.id;
   const train = trainOffer(game, local.id);
@@ -703,7 +702,9 @@ function Controls({
   const normalTurn = game.phase === "awaitingRoll" || game.phase === "awaitingEndTurn" || game.phase === "awaitingDebt" || game.phase === "awaitingJailPayment";
   const managing = available && !local.bankrupt && (usesClassicRules(game) ? canClassicManage(game, local.id) : normalTurn && isCurrent);
   const canSurrender = !usesClassicRules(game) || classicLiquidationValue(game, local.id) < 0;
+  useEffect(()=>{onToolsOpen(managing&&(showBuild||showTrade));return()=>onToolsOpen(false);},[managing,showBuild,showTrade,onToolsOpen]);
   useEffect(() => {
+    if (game.phase === "awaitingTradeResponse") { setTool(undefined); return; }
     if (settling && game.phase === "awaitingDebt") setTool("build");
     if (!debt) { setTool(undefined); setConfirmBankruptcy(false); }
   }, [game.phase, debt?.playerId, local.id]);

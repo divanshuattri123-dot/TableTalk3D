@@ -1,7 +1,7 @@
 {
   "name": "tabletalk3d",
   "productName": "TableTalk3D",
-  "version": "0.7.0",
+  "version": "0.10.0",
   "private": true,
   "main": "main.cjs",
   "description": "TableTalk3D multiplayer property game",

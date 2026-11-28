@@ -92,6 +92,10 @@ export class GameRoom extends Server<Env> {
     try {
       const previous=this.room.state;
       const action = incoming.action;
+      if (action.type === "CITY_FUND_YOURSELF" && sender.state?.seat !== action.playerId) {
+        this.sendState(sender, previous, incoming.id);
+        return;
+      }
       const state = await this.room.apply(() => withCityDraw(action), incoming.id);
       if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ seat: action.player.id });
       this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
@@ -112,7 +116,7 @@ export class GameRoom extends Server<Env> {
       const seat = link.state?.seat;
       const view = projectCityState(state, seat);
       if (link.id !== senderId && privatePrevious &&
-          JSON.stringify(view) === JSON.stringify(projectCityState(privatePrevious, seat))) continue;
+          JSON.stringify({ ...view, nextEventId: 0 }) === JSON.stringify({ ...projectCityState(privatePrevious, seat), nextEventId: 0 })) continue;
       this.send(link, { type: "state", state: view, ackId: link.id === senderId ? ackId : undefined });
     }
   }
