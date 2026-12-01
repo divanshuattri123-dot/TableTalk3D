@@ -178,13 +178,17 @@ export function warrantMajority(state: GameState) {
   return Math.floor(voters.length / 2) + 1;
 }
 export const warrantVotes = (state: GameState) => warrantVoters(state).filter(p => state.gangster?.wanted?.warrantVotes.includes(p.id)).length;
+export const isWantedInJail = (state: GameState) => {
+  const wantedId = state.gangster?.wanted?.playerId;
+  return Boolean(wantedId && state.players.some(player => player.id === wantedId && !player.bankrupt && player.inJail));
+};
 export const hasArrestAttemptLeft = (state: GameState) => {
   const gang = state.gangster, desk = state.mayor;
   if (!gang || !desk) return false;
   return desk.mayorId ? gang.arrestTerm !== desk.term : gang.arrestRound !== desk.round;
 };
 export const canAttemptArrest = (state: GameState, id: string) => gangsterStable(state) && arrestOfficer(state)?.id === id &&
-  hasArrestAttemptLeft(state);
+  hasArrestAttemptLeft(state) && !isWantedInJail(state);
 export const mustAttemptArrest = (state: GameState, id: string) => canAttemptArrest(state,id) &&
   state.activePlayerId === id && warrantVotes(state) >= warrantMajority(state);
 

@@ -5,7 +5,7 @@ import { formatRupees as money } from "../engine/currency";
 import {
   ARREST_FINE, ARREST_MIN_ROLL, MISSED_ARREST_COST, arrestOfficer, canAttemptArrest, canBecomeGangster,
   canDemand, canGangsterTravel, capturedBy, demandsRemaining, gangsterCaptureAvailable, gangsterDeeds, gangsterDemandTarget,
-  gangsterStable, hasArrestAttemptLeft, mustAttemptArrest, warrantMajority, warrantVoters, warrantVotes
+  gangsterStable, hasArrestAttemptLeft, isWantedInJail, mustAttemptArrest, warrantMajority, warrantVoters, warrantVotes
 } from "../engine/gangster";
 import type { GangsterState } from "../engine/gangster";
 import type { GameAction, GameState } from "../engine/types";
@@ -133,10 +133,10 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
       </form>}
     </>}
     {wanted && !mine && <>
-      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} 1–4 escapes and costs the officer ₹100. 5–6 arrests the Gangster, returns captured deeds, and sends them to Jail with a ₹550 fine.</p>
+      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} Cannot arrest while the Gangster is in Jail. 1–4 escapes and costs the officer ₹100. 5–6 arrests the Gangster, returns captured deeds, and sends them to Jail with a ₹550 fine.</p>
       {arrestOfficer(game)?.id === localId && <button type="button" disabled={!stable || !canAttemptArrest(game,localId)}
         onClick={() => sendAction({type:"GANGSTER_ARREST",playerId:localId,wantedId:wanted.playerId,term:desk.term,round:desk.round})}>
-        {mustAttemptArrest(game,localId) ? "Roll the required arrest die" : !hasArrestAttemptLeft(game) ? (desk.mayorId ? "Arrest roll used this term" : "Arrest roll used this round") : "Roll arrest die"}
+        {mustAttemptArrest(game,localId) ? "Roll the required arrest die" : isWantedInJail(game) ? "Cannot arrest while in Jail" : !hasArrestAttemptLeft(game) ? (desk.mayorId ? "Arrest roll used this term" : "Arrest roll used this round") : "Roll arrest die"}
       </button>}
       {warrantVoters(game).some(player => player.id === localId) && <button type="button" disabled={!stable || wanted.warrantVotes.includes(localId)}
         onClick={() => sendAction({type:"GANGSTER_WARRANT",playerId:localId,wantedId:wanted.playerId})}>Vote for warrant · {votes}/{threshold}</button>}

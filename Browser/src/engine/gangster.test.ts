@@ -261,6 +261,23 @@ describe("Gangster comeback",()=>{
     expect(p(s,"b")).toMatchObject({cash:150,inJail:false});
   });
 
+  it("cannot arrest a Wanted Gangster while they are in Jail, and does not stall a warrant vote", () => {
+    let s = turn(refuse(demand(deed(wanted(), 39, "a", 5), 39)), "a");
+    s = act(s, { type: "GANGSTER_WARRANT", playerId: "c", wantedId: "b" });
+    expect(mustAttemptArrest(s, "a")).toBe(true);
+    // Put the Wanted Gangster into regular Jail (e.g., landed on Go To Jail / card / 3 doubles).
+    const jailed = cash(s, "b", { inJail: true, position: 10 });
+    expect(canAttemptArrest(jailed, "a")).toBe(false);
+    expect(mustAttemptArrest(jailed, "a")).toBe(false);
+    expect(reduceGame(jailed, arrest(jailed, 6)).notice).toBeTruthy();
+    // Mayor 'a' is NOT soft-locked from rolling while the Gangster is in Jail.
+    expect(act(jailed, { type: "ROLL", playerId: "a", dice: [1, 2] }).phase).toBe("awaitingMove");
+    // Once the Gangster leaves Jail, the Mayor can arrest again.
+    const released = cash(jailed, "b", { inJail: false });
+    expect(canAttemptArrest(released, "a")).toBe(true);
+    expect(act(released, arrest(released, 6)).gangster?.wanted).toBeUndefined();
+  });
+
   it("turns a fine the Gangster cannot afford into ordinary debt and prevents jail re-activation",()=>{
     let s=turn(wanted(),"a");
     s=act(s,arrest(s,6));

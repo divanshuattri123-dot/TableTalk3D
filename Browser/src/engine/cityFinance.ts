@@ -10,6 +10,7 @@ export interface CityFinance {
   budgets: Record<FinanceProgram, number>;
   mayors: string[];
   reported: Record<string, number>;
+  reportCounts?: Record<string, number>;
   reviews: Record<string, number>;
   convictions: Record<string, number>;
   diverted: Record<string, number>;
@@ -50,6 +51,13 @@ export function spendCitySubsidy(state: GameState, program: FinanceProgram, subs
 }
 
 export const nextMayorFine = (record: CityFinance, id: string) => 100 * 2 ** Math.min(38, record.convictions[id] ?? 0);
+
+export function nextReportFee(record: CityFinance, id: string) {
+  const count = Math.min(35, record.reportCounts?.[id] ?? 0);
+  let fee = FALSE_REPORT_FINE;
+  for (let i = 0; i < count; i++) fee = Math.round(fee * 1.5);
+  return fee;
+}
 
 export function reportableMayors(state: GameState, reporter: string) {
   const finance = state.mayor?.finance;

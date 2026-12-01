@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { availableCityFunds, FINANCE_DISCOUNTS, FALSE_REPORT_FINE, nextMayorFine, reportableMayors } from "../engine/cityFinance";
+import { availableCityFunds, FINANCE_DISCOUNTS, nextMayorFine, nextReportFee, reportableMayors } from "../engine/cityFinance";
 import type { FinanceProgram } from "../engine/cityFinance";
 import { formatRupees as money } from "../engine/currency";
 import type { GameAction, GameState } from "../engine/types";
@@ -21,6 +21,8 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
   const targets = reportableMayors(game,localId);
   const candidate = targets.find(player => player.id === reportedMayor);
   const reportsAvailable = available && finance.reported[localId] !== desk.round;
+  const reportFee = nextReportFee(finance, localId);
+  const nextReportAfter = Math.round(reportFee * 1.5);
   const canDraw = Number.isSafeInteger(Number(withdrawal)) && Number(withdrawal) >= 1 && Number(withdrawal) <= availableCash;
   return <section className="city-finance-panel" aria-label="City Funds and reports">
     <h3>City Funds and reports</h3>
@@ -59,7 +61,7 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
     </div>}
     {local && targets.length > 0 && <div className="city-finance-report">
       <h4>Report a Mayor</h4>
-      <p>A clean audit costs the reporter {money(FALSE_REPORT_FINE)}. One report per player per round.</p>
+      <p>Filing a report costs you {money(reportFee)} whether the Mayor is guilty or clean (+50% each report · next: {money(nextReportAfter)}). One report per player per round.</p>
       <label>Mayor to report<select value={reportedMayor} onChange={event => { setReportedMayor(event.target.value); setReview(undefined); }}>
         <option value="">Choose a Mayor</option>
         {targets.map(player => <option key={player.id} value={player.id}>{player.name}{player.id === desk.mayorId ? " · current" : " · former"}</option>)}
@@ -69,10 +71,10 @@ export function CityFinancePanel({ game, localId, available, sendAction }: {
           <button type="button" disabled={!reportsAvailable || !candidate} onClick={() => {
             if (!candidate) return;
             if (sendAction({type:"CITY_REPORT_MAYOR",playerId:localId,targetId:candidate.id,expectedReview:review}) !== false) setReview(undefined);
-          }}>Confirm report</button>
+          }}>Confirm report ({money(reportFee)})</button>
           <button type="button" className="city-secondary" onClick={() => setReview(undefined)}>Cancel</button>
         </> : <button type="button" disabled={!reportsAvailable || !candidate} onClick={() => setReview(finance.reviews?.[reportedMayor] ?? 0)}>
-          {finance.reported[localId] === desk.round ? "Report used this round" : "Report Mayor"}
+          {finance.reported[localId] === desk.round ? "Report used this round" : `Report Mayor · ${money(reportFee)}`}
         </button>}
       </div>
     </div>}

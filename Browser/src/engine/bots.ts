@@ -2,7 +2,7 @@ import { usesClassicRules, usesCityDecrees } from "./rules";
 import {
   arrestOfficer, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
   capturedBy, gangsterDeeds, gangsterDemandTarget, gangsterJailFee, gangsterStable, hasArrestAttemptLeft,
-  hasOnlyMortgagedDeeds, mustAttemptArrest, validGangsterDemand, warrantVoters
+  hasOnlyMortgagedDeeds, isWantedInJail, mustAttemptArrest, validGangsterDemand, warrantVoters
 } from "./gangster";
 import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './board';
 import {classicSpendableCash} from './classic';
@@ -404,7 +404,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
         (mustAttemptArrest(s, officer.id) || Object.keys(wanted.captures).length > 0 && spendable(s,officer) >= 125)) {
         return { type:"GANGSTER_ARREST", playerId:officer.id, wantedId:wanted.playerId, round:desk.round, term:desk.term, die:dice[0] };
       }
-      if (wanted && Object.keys(wanted.captures).length > 0 && hasArrestAttemptLeft(s)) {
+      if (wanted && Object.keys(wanted.captures).length > 0 && hasArrestAttemptLeft(s) && !isWantedInJail(s)) {
         const voter = warrantVoters(s).find(player => player.bot && !wanted.warrantVotes.includes(player.id));
         if (voter) return { type:"GANGSTER_WARRANT", playerId:voter.id, wantedId:wanted.playerId };
       }

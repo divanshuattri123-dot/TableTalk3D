@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { nextBotAction } from "./bots";
 import { createInitialState, reduceGame } from "./reducer";
 import { advanceCityRound, cityAuctionBacking, cityPolicyAvailable, mayorCanGrantLoan, newTerm, projectCityState, reserveLevy } from "./mayor";
-import { availableCityFunds, cityPrice, nextMayorFine, reportableMayors } from "./cityFinance";
+import { availableCityFunds, cityPrice, nextMayorFine, nextReportFee, reportableMayors } from "./cityFinance";
 import { cityTileEffect } from "../view/palette";
 import type { GameAction, GameState, Player } from "./types";
 
@@ -110,21 +110,58 @@ describe("City Hall funds",()=>{
     expect(projectCityState(secret,"a").mayor?.finance?.privateFeedback?.a).toMatch(/₹75/);
   });
 
-  it("returns the money plus doubling fines when caught, even after the Mayor rotates",()=>{
+  it("returns the money plus doubling fines when caught while charging the reporter even on a guilty report",()=>{
     let s=draw(room(),100);
+    const bBefore=cash(s,"b");
     s=report(s,"b");
-    expect(s.mayor?.treasury).toBe(500);
+    expect(cash(s,"b")).toBe(bBefore-200);
+    expect(s.mayor?.treasury).toBe(700);
     expect(s.mayor?.finance?.diverted).toEqual({});
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(200);
+    expect(nextReportFee(s.mayor!.finance!,"b")).toBe(300);
+    expect(nextReportFee(s.mayor!.finance!,"c")).toBe(200);
     s=advanceCityRound(s);
     s=draw(s,50);
     s=advanceCityRound(s);
     expect(s.mayor?.mayorId).toBe("b");
+    const cBefore=cash(s,"c");
     s=report(s,"c");
-    expect(s.mayor?.treasury).toBe(700);
+    expect(cash(s,"c")).toBe(cBefore-200);
+    expect(s.mayor?.treasury).toBe(1100);
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
+    expect(nextReportFee(s.mayor!.finance!,"c")).toBe(300);
     s={...s,mayor:newTerm(s.mayor!,"a")};
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
+  });
+
+  it("escalates each reporter's Mayor report fee by 50% per report (guilty or clean) and handles dual debt cleanly", () => {
+    let s = room();
+    // Report #1 (clean): ₹200
+    s = report(s, "b", "a");
+    expect(cash(s, "b")).toBe(1300);
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(300);
+    // Report #2 (guilty): ₹300 deducted from reporter AND restitution + fine from Mayor
+    s = advanceCityRound(s);
+    s = draw(s, 50);
+    s = report(s, "b", "a");
+    expect(cash(s, "b")).toBe(1000);
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(450);
+    // Report #3 (clean): ₹450
+    s = advanceCityRound(s);
+    s = report(s, "b", "a");
+    expect(cash(s, "b")).toBe(550);
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(675);
+    // Report #4 (guilty, BOTH reporter b and Mayor a fall into debt): ₹675 fee puts b at -125, guilty fine puts a into debt
+    s = advanceCityRound(s);
+    s = { ...s, mayor: newTerm(s.mayor!, "a") };
+    s = draw(s, 40);
+    s = player(s, "a", { cash: 10 });
+    s = report(s, "b", "a");
+    expect(s.phase).toBe("awaitingDebt");
+    expect(s.debts?.map(d => [d.playerId, d.amount])).toEqual([["b", 125], ["a", 230]]);
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(1013);
+    // Player c still starts at ₹200 independently
+    expect(nextReportFee(s.mayor!.finance!, "c")).toBe(200);
   });
 
   it("rejects a simultaneous report filed against a stale audit without charging a fine", () => {
@@ -133,10 +170,11 @@ describe("City Hall funds",()=>{
     const stale=reduceGame(checked,{type:"CITY_REPORT_MAYOR",playerId:"c",targetId:"a",expectedReview:0});
     expect(stale.notice).toContain("just reviewed");
     expect(stale.mayor?.finance?.reported.c).toBeUndefined();
+    expect(nextReportFee(stale.mayor!.finance!,"c")).toBe(200);
     expect(cash(stale,"c")).toBe(cash(checked,"c"));
   });
 
-  it("charges ₹200 for a clean report and keeps unpaid restitution in the debt queue",()=>{
+  it("charges the reporter fee and keeps unpaid guilty restitution in the debt queue",()=>{
     const initial=room();
     let clean=report(initial,"b");
     expect(cash(clean,"b")).toBe(cash(initial,"b")-200);
@@ -145,7 +183,8 @@ describe("City Hall funds",()=>{
     clean=report(player(draw(room(),175),"a",{cash:15}),"b");
     expect(clean.phase).toBe("awaitingDebt");
     expect(clean.debts?.[0]).toMatchObject({playerId:"a",amount:260,city:true});
-    expect(clean.mayor?.treasury).toBe(240);
+    expect(cash(clean,"b")).toBe(1300);
+    expect(clean.mayor?.treasury).toBe(440);
     expect(mayorCanGrantLoan(clean,"a",240)).toBe(false);
     expect(reduceGame(clean,{type:"CITY_GRANT_LOAN",playerId:"a",term:1,targetId:"a",amount:240}).notice).toBeTruthy();
   });

@@ -1,5 +1,5 @@
 import { newGangsterState, reconcileGangster, resolveGangsterRefusal, updateGangsterQualification, validGangsterDemand } from "./gangster";
-import { availableCityFunds, FALSE_REPORT_FINE, newCityFinance, nextMayorFine, reportableMayors } from "./cityFinance";
+import { availableCityFunds, newCityFinance, nextMayorFine, nextReportFee, reportableMayors } from "./cityFinance";
 import { rememberCard } from "./cardProgress";
 import {
   cityText,
@@ -1623,14 +1623,16 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       if (action.expectedReview !== undefined && action.expectedReview !== previousReview) {
         return reject(state, "That Mayor was just reviewed. Check the latest result before filing again.");
       }
+      const reportFee = nextReportFee(finance, id);
       const amount = finance.diverted[target] ?? 0;
       const reported = { ...finance.reported, [id]: desk.round };
+      const reportCounts = { ...finance.reportCounts, [id]: (finance.reportCounts?.[id] ?? 0) + 1 };
       const reviews = { ...finance.reviews, [target]: previousReview + 1 };
-      const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported, reviews } } };
+      const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported, reportCounts, reviews } } };
       if (!amount) return civicEvent(
-        makePayment(caseState, id, "bank", FALSE_REPORT_FINE, "for an unsubstantiated Mayor report", "city"),
-        `${player.name} reported ${playerName(state,target)}. The books were clear. ${player.name} must pay ${formatRupees(FALSE_REPORT_FINE)}.`,
-        "policy", { playerId:id, recipientId:target, amount:FALSE_REPORT_FINE }
+        makePayment(caseState, id, "bank", reportFee, "to file a Mayor report", "city"),
+        `${player.name} paid ${formatRupees(reportFee)} to report ${playerName(state,target)}. The books were clear.`,
+        "policy", { playerId:id, recipientId:target, amount:reportFee }
       );
       const fine = nextMayorFine(finance,target);
       const diverted = { ...finance.diverted };
@@ -1638,10 +1640,13 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       delete diverted[target];
       delete privateFeedback[target];
       const convictions = { ...finance.convictions, [target]: (finance.convictions[target] ?? 0) + 1 };
-      const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, reviews, diverted, privateFeedback, convictions } } };
+      const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, reportCounts, reviews, diverted, privateFeedback, convictions } } };
+      const afterFee = makePayment(settled, id, "bank", reportFee, "to file a Mayor report", "city");
+      const charged = afterFee.phase === "gameOver" ? afterFee
+        : makePayment(afterFee, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city");
       return civicEvent(
-        makePayment(settled, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city"),
-        `${playerName(state,target)} was found guilty. City Hall ordered ${formatRupees(amount)} returned plus a ${formatRupees(fine)} fine.`,
+        charged,
+        `${player.name} paid ${formatRupees(reportFee)} to report ${playerName(state,target)}. ${playerName(state,target)} was found guilty and ordered to return ${formatRupees(amount)} plus a ${formatRupees(fine)} fine.`,
         "policy", { playerId:target, recipientId:id, amount:roundRupees(amount + fine) }
       );
     }
