@@ -88,6 +88,7 @@ export interface CityDesk {
   higherTax?: true;
   speakerUsedTerm?: number;
   reserveLevyUsed?: true;
+  reserveLevyReady?: true;
   proposal?: CityProject & { id?: number; term: number; votes: string[] };
   policy?: CityProject;
   seats: Record<string, CitySeat>;
@@ -348,6 +349,7 @@ export function canChallengeCityProject(state: GameState, playerId: string) {
 }
 
 export function reserveLevy(state: GameState) {
+  if (state.players.some(player => player.cashHidden)) return;
   const solvent = state.players.filter(player => !player.bankrupt).map(player => ({
     id: player.id, cash: Math.max(0, cityPublicCash(state, player))
   }));
@@ -373,7 +375,15 @@ export function cityPolicyAvailable(state: GameState, kind: CityPolicy, district
     return colorGroupTiles(district!, state.boardSize).length > 0;
   }
   if (district !== undefined) return false;
-  if (kind === "wealth") return (!!desk.office || !desk.reserveLevyUsed) && !!reserveLevy(state);
+  if (kind === "wealth") {
+    const allowed = desk.office
+      ? !(desk.policy?.kind === "wealth" && desk.policy.expiresRound === desk.round)
+      : !desk.reserveLevyUsed;
+    const ready = state.players.some(player => player.cashHidden)
+      ? Boolean(desk.reserveLevyReady)
+      : Boolean(reserveLevy(state));
+    return allowed && ready;
+  }
   return desk.finance ? availableCityFunds(state) + proposedAuctionFunds(state) >= AUCTION_FUNDING : desk.treasury > 0;
 }
 
@@ -422,9 +432,9 @@ export function applyCityLoanPayment(state: GameState, id: string, amount: numbe
 
 export function bookCityLoan(state: GameState, id: string, principal: number, amountDue: number) {
   if (!state.mayor) return state;
-  return updateCitySeat({ ...state, mayor: { ...state.mayor, treasury: state.mayor.treasury - principal } }, id,
+  return updateCitySeat({ ...state, mayor: { ...state.mayor, treasury: roundRupees(state.mayor.treasury - principal) } }, id,
     seat => ({ ...seat, borrowed: true, loanDue: seat.loanDue ?? seat.turns + LOAN_REPAYMENT_TURNS,
-      loanAmountDue: cityLoanBalance(state, id) + amountDue }));
+      loanAmountDue: roundRupees(cityLoanBalance(state, id) + amountDue) }));
 }
 
 export function cityHasSeizedDeeds(state: GameState, playerId: string) {
@@ -483,6 +493,18 @@ export function cityContractReady(state: GameState, playerId: string, contract: 
   return [...groups.values()].some(levels => levels.every(level => level >= 0) && levels.reduce((sum, level) => sum + level, 0) >= 4);
 }
 
+function projectAuction(auction: AuctionState | undefined, ownKey?: string): AuctionState | undefined {
+  if (!auction?.cityBacking) return auction;
+  const backing = auction.cityBacking;
+  return {
+    ...auction,
+    cityBacking: {
+      limit: backing.limit,
+      playerIds: ownKey && backing.playerIds.includes(ownKey) ? [ownKey] : []
+    }
+  };
+}
+
 export function projectCityState(state: GameState, seatId?: string): GameState {
   const desk = state.mayor;
   if (!desk) return state;
@@ -491,20 +513,30 @@ export function projectCityState(state: GameState, seatId?: string): GameState {
     seats[id] = id === seatId ? seat : { ...seat, privateTaxPaid: undefined, rent: 0, taxedRent: undefined,
       bills: [], contract: seat.contractPaid ? seat.contract : undefined };
   }
-  const players = state.players.map(player => {
-    if (player.id === seatId) return player;
-    const publicCash = cityPublicCash(state, player);
-    return publicCash === player.cash ? player : { ...player, cash: publicCash };
-  });
+  // In Mayor mode, every player's cash balance is private to that player alone.
+  const players = state.players.map(player =>
+    player.id === seatId ? player : { ...player, cash: 0, cashHidden: true as const }
+  );
   const ownKey = seatId && Object.hasOwn(seats, seatId) ? seatId : undefined;
   const finance = desk.finance;
-  const { taxDeposited: _taxDeposited, ...visibleDesk } = desk;
+  const reserveLevyReady = desk.mayorId === ownKey && cityPolicyAvailable(state, "wealth") ? true : undefined;
+  const auction = projectAuction(state.auction, ownKey);
+  const suspendedAuction = projectAuction(state.suspendedAuction, ownKey);
+  const gangster = state.gangster ? {
+    ...state.gangster,
+    qualifying: ownKey && state.gangster.qualifying[ownKey] ? { [ownKey]: state.gangster.qualifying[ownKey] } : {}
+  } : undefined;
+  const { taxDeposited: _taxDeposited, reserveLevyReady: _reserveLevyReady, ...visibleDesk } = desk;
   return {
     ...state, players,
+    ...(auction !== state.auction ? { auction } : {}),
+    ...(suspendedAuction !== state.suspendedAuction ? { suspendedAuction } : {}),
+    ...(gangster ? { gangster } : {}),
     eventLog: state.eventLog.filter(event => !event.privateTo || event.privateTo === seatId),
     notice: state.eventLog[0]?.privateTo && state.eventLog[0].privateTo !== seatId ? undefined : state.notice,
     mayor: {
       ...visibleDesk, seats,
+      ...(reserveLevyReady ? { reserveLevyReady } : {}),
       ...(finance ? {
         treasury: desk.mayorId === ownKey ? desk.treasury : 0,
         finance: {

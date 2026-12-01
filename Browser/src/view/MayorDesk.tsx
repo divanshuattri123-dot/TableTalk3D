@@ -7,7 +7,7 @@ import { classicSpendableCash } from "../engine/classic";
 import {
   canChallengeCityProject, CITY_CONTRACTS, CITY_POLICIES, cityLoanAvailable, cityLoanReason, cityPolicyAvailable,
   cityStable, councilSpeaker, councilVoteThreshold, districtName, DUEL_VETO_COST, fortPosition, LOAN_REPAYMENT,
-  cityLoanBalance, MAX_AUDITS_PER_TERM, OFFICE_PROJECTS, mayorAuditsLeft, nextAuditFine, nextAuditMiss, RENT_RELIEF_PERCENT, reserveLevy, WHEEL_SECTIONS
+  cityLoanBalance, MAX_AUDITS_PER_TERM, OFFICE_PROJECTS, mayorAuditsLeft, nextAuditFine, nextAuditMiss, RENT_RELIEF_PERCENT, WHEEL_SECTIONS
 } from "../engine/mayor";
 import type { CityAction, CityPolicy, WheelDecision } from "../engine/mayor";
 import type { ColorGroup, GameAction, GameState } from "../engine/types";
@@ -93,7 +93,7 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
   const hasActionDot = bills.length > 0 || Boolean(canChooseContract && here) || loanAvailable ||
     Boolean(office && (desk.office || !desk.proposalUsed || auditsLeft > 0)) || canVote ||
     canBecomeGangster(game,localId) || game.gangster?.wanted?.demand?.targetId === localId;
-  const estimate = selected === "wealth" ? reserveLevy(game) : undefined;
+  const wealthReady = selected === "wealth" && cityPolicyAvailable(game, "wealth");
   const journal = game.eventLog.filter(event => event.kind === "civic").slice(0, 8);
 
   return <>
@@ -184,8 +184,13 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
               </select></label>}
             </div>
             <p>{projectDetails[selected]}</p>
-            {selected === "wealth" && <p><small>{!desk.office && desk.reserveLevyUsed ? "The reserve levy has already been collected in this match." : estimate
-              ? `${localName(estimate.playerId)} owes ${money(estimate.amount)} immediately right now!` : "Nobody qualifies at current balances."}</small></p>}
+            {selected === "wealth" && <p><small>{!desk.office && desk.reserveLevyUsed
+              ? "The reserve levy has already been collected in this match."
+              : desk.office && desk.policy?.kind === "wealth" && desk.policy.expiresRound === desk.round
+                ? "Cash Reserve Levy has already been collected this round."
+                : wealthReady
+                  ? "A player currently qualifies — enact to collect immediately."
+                  : "Nobody qualifies at current balances."}</small></p>}
             <div className="city-actions"><button type="button" disabled={!stable || !cityPolicyAvailable(game, selected, district)}
               onClick={() => sendAction({ type: "CITY_PROPOSE", playerId: localId, term: desk.term, policy: selected, district })}>Enact {CITY_POLICIES[selected]} Now</button></div>
           </> : <p>Executive decree used for Term {desk.term}.</p>}
@@ -212,7 +217,7 @@ export function CityHall({ game, localId, available, loansOnly, officeLoanAvaila
         <section aria-label="City headlines"><h3>City headlines</h3>
           {journal.length ? <ol className="city-journal">{journal.map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>The city is watching the first deals.</p>}
         </section>
-        <details><summary>How Mayor Mode & Levies work</summary><p>Classic 40 with City Hall. Whenever a non-Mayor collects rent, a city levy is issued immediately ({desk.higherTax ? "50% on the first ₹100, 60% on the next ₹100, and 70% above ₹200" : "10% up to ₹200, 20% from ₹200–₹300, 40% above ₹300, up to ₹200 per round"}).</p><p>Voluntary tax payments are private. City Funds receives the combined amount at the start of the next round, with no list of payers. Deferred levies stay open until you pay or the Mayor catches them with an audit. Audit fines start at ₹25 and double every time you are caught (₹25 → ₹50 → ₹100 → ₹200…) across the entire match, even when the Mayor changes.</p></details>
+        <details><summary>How Mayor Mode & Levies work</summary><p>Classic 40 with City Hall. Player cash balances are private in Mayor mode — you can only see your own balance. Whenever a non-Mayor collects rent, a city levy is issued immediately ({desk.higherTax ? "50% on the first ₹100, 60% on the next ₹100, and 70% above ₹200" : "10% up to ₹200, 20% from ₹200–₹300, 40% above ₹300, up to ₹200 per round"}).</p><p>Voluntary tax payments are private. City Funds receives the combined amount at the start of the next round, with no list of payers. Deferred levies stay open until you pay or the Mayor catches them with an audit. Audit fines start at ₹25 and double every time you are caught (₹25 → ₹50 → ₹100 → ₹200…) across the entire match, even when the Mayor changes.</p></details>
         </>}
       </div>
     </CityModal>}

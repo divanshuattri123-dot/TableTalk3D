@@ -6,6 +6,7 @@ import {serveUnityChunks} from './chunkedAssets';
 import {hasBotDecision,chooseBotAction,botThinkDelay} from './botRunner';
 import {randomIndex} from '../src/network/random';
 import {prepareMoveCards} from '../src/network/cardDraws';
+import {reduceGame} from '../src/engine/reducer';
 import type {GameAction, GameState} from '../src/engine/types';
 import {projectCityState, WHEEL_SECTIONS} from '../src/engine/mayor';
 
@@ -69,11 +70,18 @@ export class GameRoom extends Server<Env> {
     const previous=this.room.state;
     let action: GameAction | undefined;
     const state=await this.room.apply(current => {
-      action = withCityDraw(chooseBotAction(current));
-      return action;
+      const candidate = withCityDraw(chooseBotAction(current));
+      if (!candidate) return undefined;
+      const preview = reduceGame(current, candidate);
+      if (preview.notice) {
+        console.error('AI decision rejected', candidate.type, preview.notice);
+        return undefined;
+      }
+      action = candidate;
+      return candidate;
     });
+    if (!action) return;
     if(state!==previous)this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
-    if(state.notice){console.error('AI decision rejected',state.notice);return;}
     await this.scheduleBot(previous);
   }
 

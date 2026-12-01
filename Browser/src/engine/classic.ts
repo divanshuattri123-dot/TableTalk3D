@@ -437,21 +437,21 @@ class Table {
     requireRule(action.toPlayerId!==action.playerId && action.offerId && this.player(action.toPlayerId),"Choose another player and an offer ID.");
     const offer: TradeOffer={ id:action.offerId, fromPlayerId:action.playerId, toPlayerId:action.toPlayerId, offeredCash:action.offeredCash, requestedCash:action.requestedCash,
       offeredPropertyIds:[...action.offeredPropertyIds], requestedPropertyIds:[...action.requestedPropertyIds], offeredJailCards:[...(action.offeredJailCards??[])], requestedJailCards:[...(action.requestedJailCards??[])], resumePhase:this.s.phase as TradeOffer["resumePhase"] };
-    this.checkTrade(offer); this.s.pendingTrade=offer; this.s.phase="awaitingTradeResponse";
+    this.checkTrade(offer, !this.s.mayor); this.s.pendingTrade=offer; this.s.phase="awaitingTradeResponse";
     this.event(`${this.player(action.playerId).name} offered a trade to ${this.player(action.toPlayerId).name}.`,"info",{playerId:action.playerId});
   }
-  checkTrade(t: TradeOffer) {
+  checkTrade(t: TradeOffer, verifyRecipientCash = true) {
     requireRule(t.offeredPropertyIds.length+t.requestedPropertyIds.length+(t.offeredJailCards?.length??0)+(t.requestedJailCards?.length??0)>0,"Classic trades must include a deed or release card, not an unsecured cash transfer.");
-    for (const [id,cash,ids,cards,incoming,received] of [
-      [t.fromPlayerId,t.offeredCash,t.offeredPropertyIds,t.offeredJailCards??[],t.requestedCash,t.requestedPropertyIds],
-      [t.toPlayerId,t.requestedCash,t.requestedPropertyIds,t.requestedJailCards??[],t.offeredCash,t.offeredPropertyIds]
+    for (const [id,cash,ids,cards,incoming,received,checkCash] of [
+      [t.fromPlayerId,t.offeredCash,t.offeredPropertyIds,t.offeredJailCards??[],t.requestedCash,t.requestedPropertyIds,true],
+      [t.toPlayerId,t.requestedCash,t.requestedPropertyIds,t.requestedJailCards??[],t.offeredCash,t.offeredPropertyIds,verifyRecipientCash]
     ] as const) {
       const p=this.player(id);
-      requireRule(!cash || !cityLoanBalance(this.s, id), "Repay your city loan before offering cash in a trade.");
-      requireRule(cashAmount(cash) && cash<=Math.max(0,classicSpendableCash(this.s,id)) && new Set(ids).size===ids.length && ids.every(i=>canClassicTradeProperty(this.s,i,id)),"Trade cash or deeds are no longer available.");
+      if (checkCash) requireRule(!cash || !cityLoanBalance(this.s, id), "Repay your city loan before offering cash in a trade.");
+      requireRule(cashAmount(cash) && (!checkCash || cash<=Math.max(0,classicSpendableCash(this.s,id))) && new Set(ids).size===ids.length && ids.every(i=>canClassicTradeProperty(this.s,i,id)),"Trade cash or deeds are no longer available.");
       requireRule(new Set(cards).size===cards.length && cards.every(deck=>held(p).includes(deck)),"That release card is not available.");
       const fees=this.s.rulesEdition === 'hasbro-2025' ? 0 : received.reduce((n,i)=>n+(this.s.properties[i]?.mortgaged?Math.ceil(getPurchasableTile(i,40)!.mortgageValue/10):0),0);
-      requireRule(!fees || classicSpendableCash(this.s,id)-cash+incoming>=fees,"Include enough unreserved cash for the receiver's mortgage interest.");
+      if (checkCash) requireRule(!fees || classicSpendableCash(this.s,id)-cash+incoming>=fees,"Include enough unreserved cash for the receiver's mortgage interest.");
     }
   }
   counter(action: Extract<GameAction,{type:"TRADE_COUNTER"}>) {
@@ -464,13 +464,13 @@ class Table {
       offeredJailCards: [...(action.offeredJailCards ?? [])], requestedJailCards: [...(action.requestedJailCards ?? [])],
       resumePhase: previous.resumePhase
     };
-    this.checkTrade(offer); this.s.pendingTrade = offer;
+    this.checkTrade(offer, !this.s.mayor); this.s.pendingTrade = offer;
     this.event(`${this.player(action.playerId).name} counter-offered to ${this.player(offer.toPlayerId).name}.`, "info", { playerId: action.playerId });
   }
   accept(action: Extract<GameAction,{type:"TRADE_ACCEPT"}>) {
     const t=this.s.pendingTrade!;
     requireRule(this.s.phase==="awaitingTradeResponse" && t && t.id===action.offerId && t.toPlayerId===action.playerId,"No matching trade to accept.");
-    this.checkTrade(t);
+    this.checkTrade(t, true);
     this.player(t.fromPlayerId).cash=cents(this.player(t.fromPlayerId).cash-t.offeredCash); this.player(t.toPlayerId).cash=cents(this.player(t.toPlayerId).cash-t.requestedCash);
     this.credit(t.fromPlayerId,t.requestedCash); this.credit(t.toPlayerId,t.offeredCash);
     for (const [from,to,ids,cards] of [[t.fromPlayerId,t.toPlayerId,t.offeredPropertyIds,t.offeredJailCards??[]],[t.toPlayerId,t.fromPlayerId,t.requestedPropertyIds,t.requestedJailCards??[]]] as const) {

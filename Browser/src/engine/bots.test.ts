@@ -196,6 +196,29 @@ describe('AI decisions obey ordinary rules',()=>{
     let s=started();s.phase='awaitingEndTurn';s.properties[1]!.ownerId='ai-1';s.properties[3]!.ownerId='p0';expect(decision(s).type).toBe('TRADE_OFFER');s=apply(s,decision(s));
     s=apply(s,{type:'TRADE_DECLINE',playerId:'p0',offerId:s.pendingTrade!.id});expect(decision(s).type).toBe('END_TURN');
   });
+  it('counters unfair trades cleanly in Mayor mode when partner cash is hidden',()=>{
+    let seed=17;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32;};
+    let s=lobby(1,2);
+    s=apply(s,{type:'SET_MODE',playerId:'p0',mode:'mayor',mayorClassic:true,gangsterEnabled:true,financeEnabled:true});
+    s=apply(s,makeStartAction(s,'p0',random));
+    s.activePlayerId='p0';s.phase='awaitingEndTurn';
+    s.players[1]!.botLevel='pro';
+    s.properties[3]!.ownerId='ai-1';
+    s=apply(s,{type:'TRADE_OFFER',playerId:'p0',offerId:'mayor-lowball',toPlayerId:'ai-1',offeredCash:20,requestedCash:0,offeredPropertyIds:[],requestedPropertyIds:[3]});
+    const reply=decision(s);
+    expect(reply.type).toBe('TRADE_COUNTER');
+    if (reply.type==='TRADE_COUNTER') expect(reply.requestedCash).toBeGreaterThan(20);
+    s=apply(s,reply);
+    // Asking more cash than the bot actually has must cleanly decline or counter without rejecting.
+    s.activePlayerId='p0';s.phase='awaitingEndTurn';s.pendingTrade=undefined;
+    s.properties[1]!.ownerId='p0';
+    s.players[1]!.cash=100;
+    s=apply(s,{type:'TRADE_OFFER',playerId:'p0',offerId:'mayor-overask',toPlayerId:'ai-1',offeredCash:0,requestedCash:500,offeredPropertyIds:[1],requestedPropertyIds:[]});
+    const overReply=decision(s);
+    expect(['TRADE_COUNTER','TRADE_DECLINE']).toContain(overReply.type);
+    apply(s,overReply);
+  });
+
   it.each(['expanding','classic','classic-2025'])('runs 1500 varied %s decisions without a rejected move or stalled bot phase',mode=>{
     let seed=193;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32;};
     let s=lobby(1,5);s=apply(s,{type:'SET_MODE',playerId:'p0',mode:mode==='expanding'?'expanding':'classic',rulesEdition:mode==='classic-2025'?'hasbro-2025':undefined});s=apply(s,makeStartAction(s,'p0',random));s.players[0]!.bot=true;

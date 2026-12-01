@@ -21,7 +21,7 @@ import type {
 import type { CSSProperties } from "react";
 import { canTradeProperty, decisionPlayerId, netWorth } from "./engine/reducer";
 import { canBecomeGangster, capturedBy, gangsterJailFee, isWanted, mustAttemptArrest } from "./engine/gangster";
-import { GangsterAnnouncement } from "./view/GangsterPanel";
+import { GangsterAnnouncement, GangsterDemandPrompt } from "./view/GangsterPanel";
 import { cityPrice } from "./engine/cityFinance";
 import { formatRupees } from "./engine/currency";
 import { canClassicManage, classicBuildingGroupLocked, classicLiquidationValue, classicSpendableCash } from "./engine/classic";
@@ -32,7 +32,7 @@ import {rollDice} from './network/random';
 import { isPlayerColorTaken, playerColorKey } from "./engine/playerColors";
 import { usePresentation } from "./presentation/usePresentation";
 import { CityHall, CityHeadline, CityTaxPrompt, CityVotePrompt, FortWheel } from "./view/MayorDesk";
-import { cityLoanAvailable, citySeizedOwner, cityStable, councilSpeaker, fortPosition, permitPaused, permitPauseActive, propertyPermitLocked, rentReliefActive, RENT_RELIEF_PERCENT, trainOffer } from "./engine/mayor";
+import { cityLoanAvailable, cityLoanBalance, citySeizedOwner, cityStable, councilSpeaker, fortPosition, permitPaused, permitPauseActive, propertyPermitLocked, rentReliefActive, RENT_RELIEF_PERCENT, trainOffer } from "./engine/mayor";
 import { presentationInteractionBusy } from "./presentation/timeline";
 import { shouldSendMove } from "./presentation/plan";
 import EventStage, { PlayerPortrait } from "./view/EventStage";
@@ -474,10 +474,14 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
       {game.rentClaim && game.rentClaim.ownerId === me?.id && !me?.bankrupt && <div className="rent-claim" role="status"><span><b>{getTile(game.rentClaim.propertyId, game.boardSize, game.city).name}</b><small>Claim before the next movement roll</small></span><button type="button" disabled={connection !== "connected" || motion.busy || !sceneUsable || ["awaitingTradeResponse", "awaitingDebt", "awaitingMortgageDecision"].includes(game.phase)} onClick={() => sendAction({ type: "CLAIM_RENT", playerId: me!.id, claimId: game.rentClaim!.id })}>Claim {formatMoney(game.rentClaim.amount)}</button></div>}
       {game.mayor && me && !me.bankrupt && <CityTaxPrompt game={game} localId={me.id} openCityHall={() => setCityOpen(true)} available={connection === "connected" && !motion.busy && sceneUsable} hidden={cityOpen || !!wheelDialog || !!drawer || !!tablePanel || ["awaitingAuction", "awaitingBuy", "awaitingTradeResponse", "awaitingDebt", "awaitingMove"].includes(game.phase)} sendAction={sendAction} />}
       {game.mayor && me && !me.bankrupt && <CityVotePrompt game={game} localId={me.id} available={connection === "connected" && !motion.busy && sceneUsable} hidden={cityOpen || !!wheelDialog || !!drawer || !!tablePanel || ["awaitingAuction", "awaitingBuy", "awaitingTradeResponse", "awaitingDebt", "awaitingMove"].includes(game.phase)} sendAction={sendAction} />}
+      {game.mayor && game.gangster && me && !me.bankrupt && <GangsterDemandPrompt game={game} localId={me.id} openCityHall={() => setCityOpen(true)} available={connection === "connected" && !motion.busy && sceneUsable} hidden={cityOpen || !!wheelDialog || !!drawer || !!tablePanel || ["awaitingAuction", "awaitingBuy", "awaitingTradeResponse", "awaitingDebt", "awaitingMove"].includes(game.phase)} sendAction={sendAction} />}
 
       <section className="game-layout">
         {mobileLobby ? <MobileLobby configuringMap={configuringMap} game={game} localId={session.player.id} isHost={isHost} sendAction={sendAction} onCopy={copyRoomLink} copied={copied} colorPicker={<TokenColorPicker color={me?.color ?? session.player.color} players={game.players} localId={session.player.id} onChoose={color=>sendAction({type:'SET_APPEARANCE',playerId:session.player.id,color})}/>}/> : <BoardStage diceEnabled={isCurrent&&game.phase==="awaitingRoll"&&!diceToolsOpen&&!drawer&&!tablePanel&&!cityOpen&&!wheelDialog} onWheel={openWheel} onThrow={()=>{if(isCurrent&&me&&game.phase==="awaitingRoll")sendAction({type:"ROLL",playerId:me.id,dice:dice()});}} panel={tablePanel} onPanelChange={setTablePanel} onLeave={onLeave} game={game} shown={motion.shown ?? game} target={motion.target ?? game} frame={motion.frame} syncVersion={motion.syncVersion} onComplete={motion.complete} onReady={setUnityReady} onPlayable={setSceneUsable} localId={session.player.id} sendAction={sendAction} render2D={(onSelect) => <Board game={motion.shown ?? game} current={current} onSelect={onSelect} />} />}
-        {game.phase !== "lobby" && <div className="live-seats" aria-label="Live player balances">{game.players.map(player => <button type="button" key={player.id} className={`${player.id === decisionPlayerId(game) ? "seat-active" : ""} ${player.bankrupt ? "seat-out" : ""}`} style={{ "--player-color": player.color } as CSSProperties} onClick={() => setDrawer("players")}><PlayerPortrait player={player} /><span><b>{player.name}{player.id === session.player.id ? " · you" : ""}</b><strong>{player.bankrupt ? "Out" : `${game.mayor && player.id !== session.player.id ? "≈" : ""}${formatMoney(player.cash)}`}</strong>{player.id === game.mayor?.mayorId && <small className="seat-mayor">Mayor</small>}{player.id === speakerId && <small className="seat-speaker">Speaker</small>}{isWanted(game,player.id) && <small className="seat-wanted">Wanted</small>}{player.inJail && <small>In jail</small>}</span></button>)}</div>}
+        {game.phase !== "lobby" && <div className="live-seats" aria-label="Live player balances">{game.players.map(player => {
+          const hiddenCash = !player.bankrupt && isBalanceHidden(game, player, session.player.id);
+          return <button type="button" key={player.id} className={`${player.id === decisionPlayerId(game) ? "seat-active" : ""} ${player.bankrupt ? "seat-out" : ""}`} style={{ "--player-color": player.color } as CSSProperties} onClick={() => setDrawer("players")}><PlayerPortrait player={player} /><span><b>{player.name}{player.id === session.player.id ? " · you" : ""}</b><strong className={hiddenCash ? "cash-private" : undefined}>{player.bankrupt ? "Out" : hiddenCash ? "Private" : formatMoney(player.cash)}</strong>{player.id === game.mayor?.mayorId && <small className="seat-mayor">Mayor</small>}{player.id === speakerId && <small className="seat-speaker">Speaker</small>}{isWanted(game,player.id) && <small className="seat-wanted">Wanted</small>}{player.inJail && <small>In jail</small>}</span></button>;
+        })}</div>}
         {!mobileLobby && <aside className="side-rail" aria-label="Game controls and status" hidden={financeTradeMinimised}>
           {game.phase === "lobby" ? (
             <Lobby configuringMap={configuringMap} game={game} localId={session.player.id} isHost={isHost} sendAction={sendAction} />
@@ -539,7 +543,7 @@ function Lobby({
       {maps&&<MapPicker world={game.world} city={game.city} disabled={!canConfigure} onWorld={world=>sendAction({type:'SET_WORLD',playerId:localId,world})} onCity={city=>sendAction({type:'SET_CITY',playerId:localId,city})} onClose={()=>setMaps(false)}/>}
       <CityPicker value={game.city} disabled={!canConfigure} onSelect={city=>sendAction({type:'SET_CITY',playerId:localId,city})}/>
       <label className="field-label">Rules mode<select className="text-input" aria-label="Rules mode" value={game.mode === "classic" && game.rulesEdition === "hasbro-2025" ? "classic-2025" : game.mode ?? "expanding"} disabled={!canConfigure} onChange={e => sendAction({ type: "SET_MODE", playerId: localId, mode: e.target.value === "expanding" ? "expanding" : e.target.value === "mayor" ? "mayor" : "classic", rulesEdition: e.target.value === "classic-2025" ? "hasbro-2025" : undefined, mayorClassic: e.target.value === "mayor" ? true : undefined, gangsterEnabled: e.target.value === "mayor" ? true : undefined, financeEnabled: e.target.value === "mayor" ? true : undefined })}><option value="classic-2025">Classic · Hasbro 2025 · claim rent</option><option value="expanding">Expanding India · larger with friends</option><option value="classic">Classic traditional · automatic rent</option><option value="mayor">Mayor · City Hall Stories</option></select></label>
-      <div className="map-size-note"><b>{game.boardSize} spaces</b><span>{game.mode === "classic" ? "Classic India" : game.mode === "mayor" ? "Mayor · City Hall Stories" : "Expanding India"}</span><small>{game.mode === "classic" ? "40 spaces for 2–6 players. Shuffled 16-card decks, starting dice contest and off-turn finances." : game.mode === "mayor" ? "Classic 40 with claimable rent, rotating Mayor & Speaker, City Funds subsidies, Gangster comeback role, Express and the Fort wheel." : "4 players → 48 · 5 → 56 · 6 → 64. Locks at start."}</small></div>
+      <div className="map-size-note"><b>{game.boardSize} spaces</b><span>{game.mode === "classic" ? "Classic India" : game.mode === "mayor" ? "Mayor · City Hall Stories" : "Expanding India"}</span><small>{game.mode === "classic" ? "40 spaces for 2–6 players. Shuffled 16-card decks, starting dice contest and off-turn finances." : game.mode === "mayor" ? "Classic 40 with private balances, claimable rent, rotating Mayor & Speaker, City Funds subsidies, Gangster comeback role, Express and the Fort wheel." : "4 players → 48 · 5 → 56 · 6 → 64. Locks at start."}</small></div>
       <BotLobbyControls disabled={!canConfigure} game={game} localId={localId} sendAction={sendAction}/><PlayerRoster game={game} localId={localId} />
       {local && <details className="lobby-colours"><summary>Your token colour</summary><TokenColorPicker color={local.color} players={game.players} localId={localId} onChoose={color => sendAction({ type: "SET_APPEARANCE", playerId: localId, color })} /></details>}
       {duplicateColours && <p className="inline-error" role="status">Every player needs a different colour. Open “Your token colour” to choose a free one.</p>}
@@ -643,6 +647,10 @@ function TurnStatus({ game, current }: { game: GameState; current?: Player }) {
   );
 }
 
+function isBalanceHidden(game: GameState, player: Player, localId: string) {
+  return Boolean(player.cashHidden || (game.mayor && player.id !== localId));
+}
+
 function PlayerRoster({ game, localId }: { game: GameState; localId: string }) {
   const { byId, catalog } = useAssets();
   return (
@@ -651,13 +659,14 @@ function PlayerRoster({ game, localId }: { game: GameState; localId: string }) {
         const properties = getBoard(game.boardSize, game.city).filter(
           (tile) => isPurchasableTile(tile) && game.properties[tile.position]?.ownerId === player.id
         );
+        const hiddenCash = !player.bankrupt && isBalanceHidden(game, player, localId);
         return (
           <div className={`player-row ${player.id === decisionPlayerId(game) ? "active" : ""} ${player.bankrupt ? "bankrupt" : ""}`} key={player.id}>
             <PlayerPortrait player={player} />
             <div><b>{player.name}{player.id === localId ? " (you)" : ""}</b><small>{properties.length} deed{properties.length === 1 ? "" : "s"}{player.inJail ? " · in Jail" : ""}</small><small>{byId.get(player.tokenId ?? catalog?.featured.tokens[game.players.indexOf(player) % (catalog?.featured.tokens.length || 1)] ?? "")?.label ?? "Token"} · {getTile(player.position, game.boardSize, game.city).name}</small>
               {properties.length > 0 && <details className="roster-deeds"><summary>View deeds</summary><ul>{properties.map((tile) => <li key={tile.position}>{tile.name}{propertyLabel(game.properties[tile.position]!) ? ` · ${propertyLabel(game.properties[tile.position]!)}` : ""}</li>)}</ul></details>}
             </div>
-            <strong>{player.bankrupt ? "Out" : `${game.mayor && player.id !== localId ? "≈" : ""}${formatMoney(player.cash)}`}</strong>
+            <strong className={hiddenCash ? "cash-private" : undefined}>{player.bankrupt ? "Out" : hiddenCash ? "Private" : formatMoney(player.cash)}</strong>
           </div>
         );
       })}
@@ -901,9 +910,11 @@ function TradeComposer({ game, local, sendAction, counterTrade }: { game: GameSt
   const giving = round(offeredCash), asking = round(requestedCash);
   const hasAsset=offeredIds.length+requestedIds.length+offeredCards.length+requestedCards.length>0;
   const hasTerms = classic ? hasAsset : giving > 0 || asking > 0 || hasAsset;
+  const theirHidden = Boolean(target && isBalanceHidden(game, target, local.id));
   const myCash=classic?classicSpendableCash(game,local.id):local.cash, theirCash=classic?classicSpendableCash(game,toPlayerId):target?.cash??0;
   const fee=(ids:number[])=>classic && game.rulesEdition !== "hasbro-2025" ? ids.reduce((n,id)=>n+(game.properties[id]?.mortgaged?Math.ceil(getPurchasableTile(id, game.boardSize, game.city)!.mortgageValue/10):0),0):0;
-  const affordable = giving <= Math.max(0, myCash) && asking <= Math.max(0, theirCash) && (!fee(requestedIds) || myCash-giving+asking>=fee(requestedIds)) && (!fee(offeredIds) || theirCash-asking+giving>=fee(offeredIds));
+  const myLoanBlocksCash = Boolean(game.mayor && giving > 0 && cityLoanBalance(game, local.id) > 0);
+  const affordable = !myLoanBlocksCash && giving <= Math.max(0, myCash) && (!fee(requestedIds) || myCash-giving+asking>=fee(requestedIds)) && (theirHidden || (asking <= Math.max(0, theirCash) && (!fee(offeredIds) || theirCash-asking+giving>=fee(offeredIds))));
   const mine = getBoard(game.boardSize, game.city).filter((tile) => canTradeProperty(game, tile.position, local.id));
   const theirs = getBoard(game.boardSize, game.city).filter((tile) => canTradeProperty(game, tile.position, toPlayerId));
   const toggle = (propertyId: number, list: number[], setList: (items: number[]) => void) => setList(list.includes(propertyId) ? list.filter((value) => value !== propertyId) : [...list, propertyId]);
@@ -931,8 +942,9 @@ function TradeComposer({ game, local, sendAction, counterTrade }: { game: GameSt
       <PropertyChecks title="Your deeds" properties={mine} selected={offeredIds} toggle={(id) => toggle(id, offeredIds, setOfferedIds)} />
       <PropertyChecks title={`${target?.name ?? "Their"} deeds`} properties={theirs} selected={requestedIds} toggle={(id) => toggle(id, requestedIds, setRequestedIds)} />
       {classic && <><JailCardChecks title="Your release cards" cards={local.jailCardDecks??[]} selected={offeredCards} onChange={setOfferedCards}/><JailCardChecks title="Their release cards" cards={target?.jailCardDecks??[]} selected={requestedCards} onChange={setRequestedCards}/><p className="waiting-note">{game.rulesEdition === "hasbro-2025" ? "Received mortgages may stay mortgaged for free. Redemption costs principal + 10%." : `Received mortgages cost 10% interest immediately, or principal + 10% to redeem. Minimum interest: you ${formatMoney(fee(requestedIds))} · ${target?.name??"partner"} ${formatMoney(fee(offeredIds))}.`} Leading auction bids remain reserved.</p></>}
+      {theirHidden && <p className="waiting-note">{target?.name ?? "Your partner"}’s balance is private in Mayor mode. They can accept if they can cover your ask, or send a counter-offer.</p>}
       {!hasTerms && <p className="waiting-note">{classic?"Include at least one deed or release card. Classic has no unsecured cash-only gifts.":"Choose cash or a deed to include in the offer."}</p>}
-      {!affordable && <p className="inline-error" role="status">Each player needs enough unreserved cash, including any received-mortgage interest.</p>}
+      {!affordable && <p className="inline-error" role="status">{myLoanBlocksCash ? "Repay your city loan before offering cash in a trade." : theirHidden ? "You need enough unreserved cash, including any received-mortgage interest." : "Each player needs enough unreserved cash, including any received-mortgage interest."}</p>}
       <button className="primary-button" disabled={!target || !hasTerms || !affordable} type="button" onClick={sendOffer}>{counterTrade ? 'Send counter-offer' : 'Send trade offer'}</button>
     </div>
   );

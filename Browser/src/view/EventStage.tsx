@@ -8,7 +8,7 @@ import { getPurchasableTile, getTile, isStreetTile } from "../engine/board";
 import { calculateRent } from "../engine/reducer";
 import { formatRupees } from "../engine/currency";
 import { classicSpendableCash } from "../engine/classic";
-import { auctionCredit, cityLoanTotal, citySeizedOwner, permitPaused, propertyPermitLocked, RENT_RELIEF_PERCENT } from "../engine/mayor";
+import { auctionCredit, cityLoanBalance, cityLoanTotal, citySeizedOwner, permitPaused, propertyPermitLocked, RENT_RELIEF_PERCENT } from "../engine/mayor";
 import type { GameAction, GameState, Player } from "../engine/types";
 import type { PresentationFrame } from "../presentation/plan";
 import { GROUP_COLORS } from "./palette";
@@ -84,11 +84,12 @@ function MortgageDecision({game,localId,sendAction,loanTools}:{game:GameState;lo
   const modern=game.rulesEdition === "hasbro-2025";
   const interest=(modern ? redeem : transfer.propertyIds).reduce((n,id)=>n+Math.ceil(getPurchasableTile(id,game.boardSize,game.city)!.mortgageValue/10),0);
   const cost=interest+redeem.reduce((n,id)=>n+getPurchasableTile(id,game.boardSize,game.city)!.mortgageValue,0), canPay=classicSpendableCash(game,recipient.id)>=cost;
+  const hideCash = Boolean(recipient.cashHidden || (game.mayor && localId !== recipient.id));
   return <div className="event-backdrop"><section className="mortgage-stage" role="dialog" aria-modal="true" aria-label="Received mortgage decision">
     <p className="eyebrow">Deeds received · {modern ? "Hasbro 2025" : "Classic traditional"}</p><h1>Keep or redeem?</h1>
     <p>{recipient.name} received mortgaged property. {modern ? "Keep each mortgage at no immediate cost, or repay principal + 10% to redeem it." : "Pay 10% interest now to keep each mortgage, or repay principal + 10% to redeem it."}</p>
     <fieldset className="property-checks"><legend>Tick the deeds to redeem now</legend>{transfer.propertyIds.map(id=>{const t=getPurchasableTile(id,game.boardSize,game.city)!;return <label key={id}><input type="checkbox" disabled={localId!==recipient.id} checked={redeem.includes(id)} onChange={()=>setRedeem(redeem.includes(id)?redeem.filter(i=>i!==id):[...redeem,id])}/><span><b>{t.name}</b><small>Keep: {money(modern ? 0 : Math.ceil(t.mortgageValue/10))} · Redeem: {money(t.mortgageValue+Math.ceil(t.mortgageValue/10))}</small></span></label>;})}</fieldset>
-    <p className="mortgage-total">Due now <strong>{money(cost)}</strong> · Available {money(classicSpendableCash(game,recipient.id))}</p>
+    <p className="mortgage-total">Due now <strong>{money(cost)}</strong>{!hideCash && <> · Available {money(classicSpendableCash(game,recipient.id))}</>}</p>
     {localId===recipient.id?<><button className="event-primary" type="button" disabled={redeem.length>0&&!canPay} onClick={()=>sendAction({type:"RESOLVE_MORTGAGES",playerId:localId,redeemPropertyIds:redeem})}>Confirm mortgage choices</button>{!canPay && <p className="waiting-note">Untick redemption if you cannot afford it.{!modern && " Unpaid retention interest pauses the table for debt settlement."}</p>}</>:<p>Waiting for {recipient.name}’s mortgage choices.</p>}
     <small>Redeeming later still costs principal plus 10%.</small>
     {loanTools}
@@ -143,7 +144,7 @@ function EventPresentation({ game, frame, busy, localId, sendAction, onCardRead,
     const tile = getPurchasableTile(position, game.boardSize, game.city);
     const eligible = Boolean(!sold && game.auction && me && !me.bankrupt && auction.eligiblePlayerIds.includes(me.id) && (usesClassicRules(game) || !auction.passedPlayerIds.includes(me.id)) && auction.highestBidderId !== me.id);
     const minimum = Math.max(usesClassicRules(game)?10:1,auction.currentBid + 1);
-    const credit = auctionCredit(auction, localId);
+    const credit = cityLoanBalance(game, localId) ? 0 : auctionCredit(auction, localId);
     const ownCash = (me?.cash ?? 0) - (game.suspendedAuction?.highestBidderId === localId ? game.suspendedAuction.currentBid : 0);
     const available = ownCash + credit;
     const borrowing = Math.max(0, Number(bid) - ownCash);
@@ -156,7 +157,10 @@ function EventPresentation({ game, frame, busy, localId, sendAction, onCardRead,
         <div className="auctioneer"><div className="auction-speech" key={frame?.id ?? auction.currentBid}>{sold ? `${winner?.name} takes it!` : frame?.kind === "bid" ? frame.text : auction.currentBid ? `${money(auction.currentBid)}. Any higher?` : "Let’s open the bidding!"}</div><Character pose={sold ? "sold" : "waiting"} /><Character pose="hammer" className={frame?.kind === "bid" || sold ? "auction-hammer striking" : "auction-hammer"} /></div>
         <div className="auction-deed"><TitleDeed game={game} position={position} />{sold && <span className="sold-stamp">SOLD</span>}</div>
         <div className="auction-bidding"><div className="highest-bid" key={auction.currentBid}><small>{sold ? "WINNING BID" : "HIGHEST BID"}</small><strong>{money(auction.currentBid)}</strong><span>{winner?.name ?? "No bids yet"}</span></div>
-          <div className="auction-participants">{game.players.filter(p => !p.bankrupt).map(player => <div className={`${auction.passedPlayerIds.includes(player.id) ? "has-passed" : ""} ${winner?.id === player.id ? "high-bidder" : ""}`} key={player.id}><PlayerPortrait player={player} /><span><b>{player.name}</b><small>{auction.passedPlayerIds.includes(player.id) ? "Passed" : winner?.id === player.id ? "Leading" : "In the auction"}</small></span><strong>{money(player.cash)}</strong></div>)}</div>
+          <div className="auction-participants">{game.players.filter(p => !p.bankrupt).map(player => {
+            const hiddenCash = Boolean(player.cashHidden || (game.mayor && player.id !== localId));
+            return <div className={`${auction.passedPlayerIds.includes(player.id) ? "has-passed" : ""} ${winner?.id === player.id ? "high-bidder" : ""}`} key={player.id}><PlayerPortrait player={player} /><span><b>{player.name}</b><small>{auction.passedPlayerIds.includes(player.id) ? "Passed" : winner?.id === player.id ? "Leading" : "In the auction"}</small></span><strong className={hiddenCash ? "cash-private" : undefined}>{hiddenCash ? "Private" : money(player.cash)}</strong></div>;
+          })}</div>
           {eligible && <div className="big-bid-controls">
             {credit > 0 && <p className="bid-credit">City backing up to <b>{money(credit)}</b>. {borrowing > 0 && borrowing <= credit
               ? `If you win this bid, repay ${money(cityLoanTotal(borrowing))} on ${money(borrowing)} borrowed.` : "Borrow only what your winning bid needs."}</p>}{building && <label>Build on<select aria-label="Auction building target" value={chosenTarget} onChange={e=>setBuildTarget(e.target.value)}>{targets.map(id=><option key={id} value={id}>{getTile(id, game.boardSize, game.city).name}</option>)}</select></label>}<div>{[10, 50, 100].map(step => <button type="button" key={step} disabled={busy || available < auction.currentBid + step} onClick={() => doBid(auction.currentBid + step)}>+{money(step)}</button>)}</div><label>Choose your bid<input aria-label="Auction bid amount" type="number" min={minimum} max={available} step="1" value={bid} placeholder={String(minimum)} onChange={e => setBid(e.target.value)} /></label><div><button className="event-primary" type="button" disabled={busy || !bid || !Number.isSafeInteger(Number(bid)) || Number(bid) < minimum || Number(bid) > available} onClick={() => doBid(Number(bid))}>Place bid</button><button className="event-secondary" type="button" disabled={busy || auction.passedPlayerIds.includes(localId)} onClick={() => sendAction({ type: "AUCTION_BID", playerId: localId, auctionId: auction.id, pass: true })}>Pass</button></div></div>}
@@ -205,6 +209,19 @@ function PendingTrade({ game, trade, localId, sendAction, visible, counterTools,
   const writingCounter = counterId === trade.id && localId === to.id && Boolean(counterTools);
   const hidden = !visible || minimised;
   const minimise = () => setMinimised(true);
+  const classic = usesClassicRules(game);
+  const myCash = classic ? classicSpendableCash(game, localId) : to.cash;
+  const receiveMortgageFee = classic && game.rulesEdition !== "hasbro-2025"
+    ? trade.offeredPropertyIds.reduce((n, id) => n + (game.properties[id]?.mortgaged ? Math.ceil(getPurchasableTile(id, game.boardSize, game.city)!.mortgageValue / 10) : 0), 0)
+    : 0;
+  const acceptError = localId !== to.id ? undefined
+    : game.mayor && trade.requestedCash > 0 && cityLoanBalance(game, localId) > 0
+      ? "Repay your city loan before sending cash in a trade, or send a counter-offer."
+      : trade.requestedCash > Math.max(0, myCash)
+        ? "You don’t have enough unreserved cash for this offer. Counter-offer or decline."
+        : receiveMortgageFee > 0 && myCash - trade.requestedCash + trade.offeredCash < receiveMortgageFee
+          ? "You need enough unreserved cash for the received mortgage interest. Counter-offer or decline."
+          : undefined;
   const sides = [
     { player: from, cash: trade.offeredCash, deeds: trade.offeredPropertyIds, cards: trade.offeredJailCards },
     { player: to, cash: trade.requestedCash, deeds: trade.requestedPropertyIds, cards: trade.requestedJailCards }
@@ -239,8 +256,9 @@ function PendingTrade({ game, trade, localId, sendAction, visible, counterTools,
           </ul>
         </article>)}</div>
         {usesClassicRules(game) && <p>{game.rulesEdition === "hasbro-2025" ? "Received mortgages may be kept at no immediate cost, or redeemed for principal + 10%." : "Received mortgages require an immediate 10% interest or principal + 10% redemption decision after acceptance."}</p>}
+        {acceptError && <p className="inline-error" role="status">{acceptError}</p>}
         {localId === to.id ? <div className="trade-decision">
-          <button className="event-primary" type="button" onClick={() => sendAction({ type: "TRADE_ACCEPT", playerId: localId, offerId: trade.id })}>Accept deal</button>
+          <button className="event-primary" type="button" disabled={Boolean(acceptError)} onClick={() => sendAction({ type: "TRADE_ACCEPT", playerId: localId, offerId: trade.id })}>Accept deal</button>
           <button className="event-secondary" type="button" onClick={() => sendAction({ type: "TRADE_DECLINE", playerId: localId, offerId: trade.id })}>Decline</button>
           {counterTools && <button className="event-secondary" type="button" onClick={() => setCounterId(trade.id)}>Counter offer</button>}
         </div> : localId === from.id ? <div className="trade-decision">

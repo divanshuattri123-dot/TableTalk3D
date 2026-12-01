@@ -1240,7 +1240,7 @@ const handleEndTurn = (
 
 const uniqueValues = (values: readonly number[]): boolean => new Set(values).size === values.length;
 
-const validTradeTerms = (state: GameState, offer: TradeOffer): string | undefined => {
+const validTradeTerms = (state: GameState, offer: TradeOffer, verifyRecipientCash = true): string | undefined => {
   const from = playerById(state, offer.fromPlayerId);
   const to = playerById(state, offer.toPlayerId);
   if (
@@ -1251,14 +1251,14 @@ const validTradeTerms = (state: GameState, offer: TradeOffer): string | undefine
     !isWholeNonNegative(offer.offeredCash) ||
     !isWholeNonNegative(offer.requestedCash) ||
     offer.offeredCash > Math.max(0, spendableCash(state, from.id)) ||
-    offer.requestedCash > Math.max(0, spendableCash(state, to.id)) ||
+    (verifyRecipientCash && offer.requestedCash > Math.max(0, spendableCash(state, to.id))) ||
     !uniqueValues(offer.offeredPropertyIds) ||
     !uniqueValues(offer.requestedPropertyIds)
   ) {
     return "The trade terms are no longer valid.";
   }
   if (state.mayor && (offer.offeredCash > 0 && state.mayor.seats[from.id]?.loanDue !== undefined ||
-    offer.requestedCash > 0 && state.mayor.seats[to.id]?.loanDue !== undefined)) {
+    verifyRecipientCash && offer.requestedCash > 0 && state.mayor.seats[to.id]?.loanDue !== undefined)) {
     return "Repay your city loan before offering cash in a trade.";
   }
   const offeredIsValid = offer.offeredPropertyIds.every((id) => canTradeProperty(state, id, from.id));
@@ -1296,7 +1296,7 @@ const handleTradeOffer = (
   ) {
     return reject(state, "A trade must offer or request something.");
   }
-  const error = validTradeTerms(state, offer);
+  const error = validTradeTerms(state, offer, !state.mayor);
   if (error) {
     return reject(state, error);
   }
@@ -1323,7 +1323,7 @@ const handleTradeCounter = (state: GameState, action: Extract<GameAction, { type
     resumePhase: previous.resumePhase
   };
   if (!offer.offeredCash && !offer.requestedCash && !offer.offeredPropertyIds.length && !offer.requestedPropertyIds.length) return reject(state, "A counter-offer must include cash or a deed.");
-  const error = validTradeTerms(state, offer);
+  const error = validTradeTerms(state, offer, !state.mayor);
   return error ? reject(state, error) : addEvent({ ...state, pendingTrade: offer }, `${playerName(state, action.playerId)} counter-offered to ${playerName(state, offer.toPlayerId)}.`, "info", { playerId: action.playerId });
 };
 
@@ -1340,7 +1340,7 @@ const handleTradeAccept = (
   ) {
     return reject(state, "There is no matching trade to accept.");
   }
-  const error = validTradeTerms(state, offer);
+  const error = validTradeTerms(state, offer, true);
   if (error) {
     return reject(state, error);
   }
@@ -1760,7 +1760,7 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
         return civicEvent({ ...state, mayor: { ...desk, proposalUsed: true, proposal } },
           player.name + " proposed " + CITY_POLICIES[action.policy] + " for next round.", "policy", { playerId: id });
       }
-      const officeState = desk.office && player.botLevel === "pro"
+      const officeState = desk.office && player.bot
         ? { ...desk.office, lastBotProjectTurn: seat.turns } : desk.office;
       if (action.policy === "wealth") {
         const levy = reserveLevy(state);

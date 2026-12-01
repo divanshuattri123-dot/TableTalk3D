@@ -148,9 +148,14 @@
 .city-status-blue { background: linear-gradient(120deg, #1b4e8a, #173c68); border: 1px solid #7fc3ff; color: #eef7ff; }
 .city-vote-prompt { top: 146px; border-color: #82c6ff; border-left-color: #3993ff; background: linear-gradient(135deg, #163d6bf7, #0f294af7); }
 .city-vote-prompt .city-tax-copy small { color: #9ad1ff; }
+.gangster-demand-prompt { top: 216px; border-color: #df9a93; border-left-color: #d94c4c; background: linear-gradient(135deg, #4b1d26f7, #32121af7); }
+.gangster-demand-prompt .city-tax-copy small { color: #ffb3a8; }
+.cash-private { color: #5c7065; font-size: .82em; font-weight: 700; letter-spacing: .02em; }
+.live-seats strong.cash-private { color: #5c7065; font-size: 12px; font-weight: 700; }
 @media (pointer: coarse), (max-width: 780px), (max-height: 500px) {
   .city-tax-prompt { top: auto; bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px)); padding: 8px 11px; gap: 8px 10px; }
   .city-vote-prompt { top: 62px; bottom: auto; }
+  .gangster-demand-prompt { top: 128px; bottom: auto; }
   .city-tax-copy b { font-size: 13px; }
   .city-tax-copy span { font-size: 11px; }
 }

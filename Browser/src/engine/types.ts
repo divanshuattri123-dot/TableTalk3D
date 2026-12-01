@@ -97,6 +97,7 @@ export interface Player extends PlayerInput {
   botTradeOffered?: boolean;
   botTradeRebuff?: { partnerId: string; eventId: number };
   cash: number;
+  cashHidden?: true;
   position: number;
   inJail: boolean;
   jailTurns: number;

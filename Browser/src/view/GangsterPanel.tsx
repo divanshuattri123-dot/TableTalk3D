@@ -35,6 +35,32 @@ export function GangsterAnnouncement({ game, paused }: { game: GameState; paused
   return show && last && !paused ? <aside className="gangster-announcement"><ArrestResult key={last.id} result={last} game={game} /></aside> : null;
 }
 
+export function GangsterDemandPrompt({ game, localId, available, hidden, openCityHall, sendAction }: {
+  game: GameState; localId: string; available: boolean; hidden: boolean; openCityHall: () => void; sendAction: (action: GameAction) => boolean | void;
+}) {
+  const wanted = game.gangster?.wanted;
+  const demand = wanted?.demand;
+  if (hidden || !game.mayor || !wanted || !demand || demand.targetId !== localId) return null;
+  const local = game.players.find(player => player.id === localId);
+  if (!local || local.bankrupt) return null;
+  const ready = available && gangsterStable(game);
+  const gangsterName = game.players.find(player => player.id === wanted.playerId)?.name ?? "The Gangster";
+  const tileName = getTile(demand.propertyId, game.boardSize, game.city).name;
+  const canPay = classicSpendableCash(game, localId) >= demand.amount;
+  return <aside className="city-tax-prompt gangster-demand-prompt" role="region" aria-label="Gangster ransom demand">
+    <div className="city-tax-copy">
+      <small>GANGSTER RANSOM DEMAND</small>
+      <b>{gangsterName} demands {money(demand.amount)} for {tileName}</b>
+      <span>{canPay ? `Pay to protect your deeds through round ${game.mayor.round + 1}, or refuse (captures its rent).` : `Not enough unreserved cash to pay. Refusing or ending your turn captures ${tileName}’s rent.`}</span>
+    </div>
+    <div className="city-actions">
+      <button type="button" disabled={!ready || !canPay} onClick={() => sendAction({ type: "GANGSTER_REPLY", playerId: localId, demandId: demand.id, pay: true })}>Pay {money(demand.amount)}</button>
+      <button type="button" className="city-secondary" disabled={!ready} onClick={() => sendAction({ type: "GANGSTER_REPLY", playerId: localId, demandId: demand.id, pay: false })}>Refuse</button>
+      <button type="button" className="city-secondary" onClick={openCityHall}>Details</button>
+    </div>
+  </aside>;
+}
+
 export function GangsterPanel({ game, localId, available, sendAction, onClose }: {
   game: GameState; localId: string; available: boolean; sendAction: (action: GameAction) => boolean | void; onClose: () => void;
 }) {

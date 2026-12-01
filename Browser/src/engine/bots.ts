@@ -7,7 +7,7 @@ import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './b
 import {classicSpendableCash} from './classic';
 import { availableCityFunds, cityPrice } from "./cityFinance";
 import {calculateRent,canTradeProperty,decisionPlayerId,reduceGame} from './reducer';
-import {DUEL_VETO_COST,auctionCredit,canChallengeCityProject,cityLoanAvailable,cityLoanBalance,cityPolicyAvailable,cityPublicCash,citySeizedOwner,cityStable,propertyPermitLocked,LOAN_AMOUNT,MAYOR_MOVE_SPACES,mayorCanGrantLoan,mayorCanReleaseJail,PERMIT_LOCK_COUNT,nextAuditFine,nextAuditMiss,projectCityState,RENT_RELIEF_PERCENT,rentRelief,reserveLevy,trainOffer} from './mayor';
+import {DUEL_VETO_COST,auctionCredit,canChallengeCityProject,cityLoanAvailable,cityLoanBalance,cityPolicyAvailable,cityPublicCash,citySeizedOwner,cityStable,propertyPermitLocked,LOAN_AMOUNT,MAYOR_MOVE_SPACES,mayorCanGrantLoan,mayorCanReleaseJail,PERMIT_LOCK_COUNT,nextAuditFine,nextAuditMiss,projectCityState,RENT_RELIEF_PERCENT,rentRelief,trainOffer} from './mayor';
 import type {BotTradeNote,ColorGroup,Dice,GameAction,GameState,Player,TradeOffer} from './types';
 import { buildingPriority, completesDistrict, mortgagePriority, proRisk, propertyCeiling, strategicReserve, TRAINED_MAYOR_PRO, TRAINED_PRO } from "./proStrategy";
 import type { ProStrategy } from "./proStrategy";
@@ -23,6 +23,7 @@ const STYLES=[
 const PRO={name:'Pro',reserve:150,bid:1.12,buildReserve:175,trade:1.4} as const;
 export const botStyle=(p:Player)=>p.botLevel==='pro'?PRO:STYLES[Math.max(0,Number(p.id.replace('ai-',''))-1)%STYLES.length]??STYLES[0];
 const spendable=(s:GameState,p:Player)=>usesClassicRules(s)?classicSpendableCash(s,p.id):p.cash;
+const partnerSpendable=(s:GameState,p:Player)=>p.cashHidden?Math.max(600,s.pendingTrade?.fromPlayerId===p.id?s.pendingTrade.offeredCash+300:600):spendable(s,p);
 const deeds=(s:GameState,p:Player)=>getBoard(s.boardSize).filter(isPurchasableTile).filter(t=>s.properties[t.position]?.ownerId===p.id);
 const portfolio=(s:GameState,id:string)=>getBoard(s.boardSize).filter(isPurchasableTile).reduce((value,t)=>{
   const d=s.properties[t.position];if(d?.ownerId!==id)return value;
@@ -121,7 +122,8 @@ function strategicPortfolio(s: GameState, p: Player) {
     for (const tile of owned) {
       if (s.properties[tile.position]?.mortgaged) continue;
       const buildable = !propertyPermitLocked(s, tile.position);
-      const development = buildable ? Math.min(1, Math.max(0.3, p.cash / (tile.houseCost * 3))) : 0.22;
+      const cashEstimate = p.cashHidden ? 600 : p.cash;
+      const development = buildable ? Math.min(1, Math.max(0.3, cashEstimate / (tile.houseCost * 3))) : 0.22;
       value += complete ? tile.price * 0.22 + tile.rent[3] * development * 0.48 : tile.price * 0.1;
     }
   }
@@ -131,7 +133,7 @@ function strategicPortfolio(s: GameState, p: Player) {
 function bargainingTable(s: GameState, p: Player, other: Player) {
   const myAssets = strategicPortfolio(s, p), theirAssets = strategicPortfolio(s, other);
   const reserve = Math.min(proReserve(s, p), Math.max(80, spendable(s, p) * 0.6));
-  const theirReserve = Math.max(50, Math.min(200, spendable(s, other) * 0.15));
+  const theirReserve = Math.max(50, Math.min(200, partnerSpendable(s, other) * 0.15));
   return {
     reserve,
     theirReserve,
@@ -174,7 +176,7 @@ function proTradeResponse(s: GameState, p: Player, t: TradeOffer, legal: (action
   if (incoming.value >= 0 && current.offeredCash - current.requestedCash <= roomToSpend && legal(accept)) return accept;
   if (round >= (other.bot ? 2 : 4)) return decline;
 
-  const otherBudget = Math.max(t.offeredCash, Math.floor(spendable(s, other) - table.theirReserve));
+  const otherBudget = Math.max(t.offeredCash, Math.floor(partnerSpendable(s, other) - table.theirReserve));
   const alternatives = [current, ...deeds(s, other).filter(tile =>
     !current.requestedPropertyIds.includes(tile.position) && canTradeProperty(s, tile.position, other.id)
   ).sort((a, b) => proDeedValue(s, p, b.position) - proDeedValue(s, p, a.position)).slice(0, 4).map(tile =>
@@ -216,7 +218,7 @@ function proTradeOffer(s: GameState, p: Player, legal: (action: GameAction) => b
       const terms: TradeTerms = { offeredCash: 0, requestedCash: 0, offeredPropertyIds, requestedPropertyIds: [tile.position] };
       const initial = table.evaluate(terms);
       const net = Math.max(-Math.floor(Math.max(0, cash - table.reserve)), Math.floor((initial.otherValue - 12) / 5) * 5);
-      if (net > Math.max(0, spendable(s, other) - table.theirReserve)) return [];
+      if (net > Math.max(0, partnerSpendable(s, other) - table.theirReserve)) return [];
       const adjusted = { ...terms, offeredCash: Math.max(0, -net), requestedCash: Math.max(0, net) };
       const value = initial.value + net, otherValue = initial.otherValue - net;
       if (value < 20 || otherValue < 0) return [];
@@ -269,9 +271,8 @@ function proMayorProject(s: GameState, mayor: Player, term: number, legal: (acti
   const action = (policy: "rent-relief" | "wealth" | "credit", district?: ColorGroup) =>
     ({ type: "CITY_PROPOSE", playerId: mayor.id, term, policy, district } as const);
   const projects: { action: GameAction; score: number }[] = [];
-  const levy = reserveLevy(s);
-  if (levy && levy.playerId !== mayor.id && cityPolicyAvailable(s, "wealth")) {
-    projects.push({ action: action("wealth"), score: levy.amount * 0.48 });
+  if (mayor.cash < 2000 && cityPolicyAvailable(s, "wealth")) {
+    projects.push({ action: action("wealth"), score: 85 });
   }
   if (s.phase === "awaitingRoll" && !mayor.inJail) {
     const groups = new Set(getBoard(s.boardSize).flatMap(tile => tile.kind === "property" ? [tile.group] : []));
@@ -320,7 +321,7 @@ function proAudit(s: GameState, mayor: Player, legal: (action: GameAction) => bo
   const ranked = suspects.map(rival => {
     const pastCatches = desk.seats[rival.id]?.caughtCount ?? 0;
     return { rival, score: Math.min(3, pastCatches) * 20 + Math.min(50, nextAuditFine(desk.seats[rival.id]) / 2)
-      + Math.max(0, 350 - rival.cash) / 8 + deeds(visible, rival).length * 3 };
+      + (rival.cashHidden ? 0 : Math.max(0, 350 - rival.cash) / 8) + deeds(visible, rival).length * 3 };
   }).sort((a, b) => b.score - a.score);
   const best = ranked[0];
   if (best && (suspects.length === 1 || mayor.cash >= miss + Math.max(125, civicRisk(s, mayor)) && best.score >= miss * 0.6)) {
@@ -340,7 +341,7 @@ function strategicPermits(s: GameState, mayor: Player) {
   return getBoard(s.boardSize).flatMap(tile=>{
     const deed = s.properties[tile.position];
     const rival = deed?.ownerId ? rivals.get(deed.ownerId) : undefined;
-    if (tile.kind !== "property" || !deed || !rival || deed.houses >= 4 || deed.mortgaged || cityPublicCash(s,rival) < tile.houseCost * 1.5) return [];
+    if (tile.kind !== "property" || !deed || !rival || deed.houses >= 4 || deed.mortgaged || (!s.mayor && cityPublicCash(s,rival) < tile.houseCost * 1.5)) return [];
     const district = colorGroupTiles(tile.group,s.boardSize);
     const count = district.filter(member=>s.properties[member.position]?.ownerId===rival.id).length;
     const soon = count === district.length ? 1 : count >= 2 ? 0.24 : 0;
@@ -413,9 +414,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
           return targetId && risk > 0 ? [{ propertyId, risk, targetId }] : [];
         }).sort((a,b) => b.risk - a.risk)[0];
         if (choice) {
-          const target = s.players.find(player => player.id === choice.targetId)!;
-          const affordable = cityPublicCash(s,target) / 5;
-          const amount = Math.max(10, Math.floor(Math.min(choice.risk * 0.7, affordable)));
+          const amount = Math.max(10, Math.min(350, Math.floor(choice.risk * 0.55 / 5) * 5));
           return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
         }
       }
@@ -472,7 +471,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       const rivals=desk.tip?.map(id=>s.players.find(p=>p.id===id && !p.bankrupt)).filter(p=>p!==undefined);
             const missFine = desk.higherTax ? nextAuditMiss(desk.seats[mayor.id]).fine : 25;
       if(rivals?.length && mayor.cash>=Math.max(50, missFine * 2)){
-        const target=[...rivals].sort((a,b)=>cityPublicCash(s,a)-cityPublicCash(s,b))[0]!;
+        const target=[...rivals].sort((a,b)=>(desk.seats[b.id]?.caughtCount??0)-(desk.seats[a.id]?.caughtCount??0)||deeds(s,b).length-deeds(s,a).length)[0]!;
         return {type:'CITY_AUDIT',playerId:mayor.id,term,targetId:target.id};
       }
     }
@@ -491,7 +490,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
           const borrower = citySeizedOwner(s, tile.position);
           return borrower && borrower !== playerId && s.players.some(bidder =>
             bidder.id !== borrower && !bidder.bankrupt &&
-            spendable(s, bidder) - (bidder.bot ? botStyle(bidder).reserve : 0) >= Math.max(10, tile.price / 2)
+            (bidder.id === playerId ? spendable(s, bidder) - botStyle(bidder).reserve >= Math.max(10, tile.price / 2) : true)
           );
         }).sort((a,b)=>proDeedValue(s,mayor,b.position)-proDeedValue(s,mayor,a.position))[0];
         if (collateral) return {type:'CITY_AUCTION_SEIZED',playerId,term,propertyId:collateral.position};
@@ -524,13 +523,12 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
         const project = proMayorProject(s, mayor, term, legal);
         if (project) return project;
       }
-    } else if(mayor && active===mayor && (desk.office || !desk.proposalUsed) && !desk.proposal && desk.round>=2){
+    } else if(mayor && active===mayor && (desk.office ? desk.office.lastBotProjectTurn !== desk.seats[mayor.id]?.turns : !desk.proposalUsed) && !desk.proposal && desk.round>=2){
       const playerId=mayor.id;
-      const cashLeader=reserveLevy(s);
-      if(desk.policy?.kind!=="wealth" && cashLeader && cashLeader.playerId!==playerId && cityPolicyAvailable(s,'wealth'))
+      if(desk.policy?.kind!=="wealth" && mayor.cash<2000 && cityPolicyAvailable(s,'wealth'))
         return {type:'CITY_PROPOSE',playerId,term,policy:'wealth'};
-      const lowCash=s.players.filter(p=>!p.bankrupt&&cityPublicCash(s,p)<=400&&(desk.office?desk.seats[p.id]?.loanDue===undefined:!desk.seats[p.id]?.borrowed));
-      if(lowCash.some(p=>p.id===playerId) && cityPolicyAvailable(s,'credit'))
+      const selfLowCash=mayor.cash<=400&&(desk.office?desk.seats[playerId]?.loanDue===undefined:!desk.seats[playerId]?.borrowed);
+      if(selfLowCash && cityPolicyAvailable(s,'credit'))
         return {type:'CITY_PROPOSE',playerId,term,policy:'credit'};
       if(desk.council && s.phase==='awaitingRoll'){
         const ahead=[5,6,7,8,9].map(n=>getPurchasableTile((mayor.position+n)%s.boardSize,s.boardSize));
@@ -543,7 +541,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
           return {type:'CITY_PROPOSE',playerId,term,policy:'rent-relief',district:danger.group};
       }
       if(!desk.office){
-        const policy=lowCash.filter(p=>p.id!==playerId).length>=2?'loans':'transit';
+        const policy=mayor.cash<=600&&!desk.seats[playerId]?.borrowed?'loans':'transit';
         return {type:'CITY_PROPOSE',playerId,term,policy};
       }
     }
@@ -563,7 +561,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       const isDuel=s.players.filter(p=>!p.bankrupt).length===2;
       const needsLoan=active.cash<=350 && !desk.seats[active.id]?.borrowed;
       const usesTrain=trainOffer(s,active.id)!==undefined;
-      const targeted=proposal.kind==='wealth' && reserveLevy(s)?.playerId===active.id;
+      const targeted=proposal.kind==='wealth' && active.cash>=2000;
       const portfolioAffected=proposal.district && colorGroupTiles(proposal.district,s.boardSize)
         .some(tile=>s.properties[tile.position]?.ownerId===active.id);
       if((!isDuel || active.cash>=DUEL_VETO_COST+400) && (targeted || portfolioAffected || (!isDuel && ((needsLoan && proposal.kind==='transit') ||
@@ -604,7 +602,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
     const delta=tradeDelta(view,t,p),accept={type:'TRADE_ACCEPT',playerId:p.id,offerId:t.id} as const;
     if(delta>=0&&(t.requestedCash<=t.offeredCash||spendable(view,p)+t.offeredCash-t.requestedCash>=100)&&legal(accept))return accept;
     const gap=Math.max(10,Math.ceil(-delta+10)),other=view.players.find(player=>player.id===t.fromPlayerId);
-    if(!t.counterOfId&&other&&spendable(view,other)>=t.offeredCash+gap){
+    if(!t.counterOfId&&other&&(other.cashHidden?gap<=400:spendable(view,other)>=t.offeredCash+gap)){
       const counter:GameAction={type:'TRADE_COUNTER',playerId:p.id,previousOfferId:t.id,offerId:`ai-counter-${s.nextEventId}`,offeredCash:t.requestedCash,requestedCash:t.offeredCash+gap,offeredPropertyIds:t.requestedPropertyIds,requestedPropertyIds:t.offeredPropertyIds,offeredJailCards:t.requestedJailCards,requestedJailCards:t.offeredJailCards};
       if(legal(counter))return counter;
     }

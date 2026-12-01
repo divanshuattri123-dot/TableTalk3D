@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { nextBotAction } from "./bots";
 import { createInitialState, reduceGame } from "./reducer";
-import { advanceCityRound, cityAuctionBacking, mayorCanGrantLoan, newTerm, projectCityState } from "./mayor";
+import { advanceCityRound, cityAuctionBacking, cityPolicyAvailable, mayorCanGrantLoan, newTerm, projectCityState, reserveLevy } from "./mayor";
 import { availableCityFunds, cityPrice, nextMayorFine, reportableMayors } from "./cityFinance";
 import { cityTileEffect } from "../view/palette";
 import type { GameAction, GameState, Player } from "./types";
@@ -150,13 +150,74 @@ describe("City Hall funds",()=>{
     expect(reduceGame(clean,{type:"CITY_GRANT_LOAN",playerId:"a",term:1,targetId:"a",amount:240}).notice).toBeTruthy();
   });
 
-  it("keeps negative debt balances aligned with public debt without leaking private withdrawals",()=>{
+  it("keeps every non-own balance private even during debt while preserving rescue loan eligibility",()=>{
     let s=player(room(),"a",{cash:100});
     s=draw(s,200);
     s={...s,phase:"awaitingDebt",players:s.players.map(p=>p.id==="a"?{...p,cash:-200}:p),
       debts:[{playerId:"a",creditorId:"b",amount:200,reason:"rent",rent:true}]};
-    expect(projectCityState(s,"b").players.find(p=>p.id==="a")?.cash).toBe(-200);
-    expect(projectCityState(s,undefined).players.find(p=>p.id==="a")?.cash).toBe(-200);
+    expect(projectCityState(s,"a").players.find(p=>p.id==="a")).toMatchObject({cash:-200});
+    expect(projectCityState(s,"a").players.find(p=>p.id==="a")?.cashHidden).toBeUndefined();
+    expect(projectCityState(s,"b").players.find(p=>p.id==="a")).toMatchObject({cash:0,cashHidden:true});
+    expect(projectCityState(s,undefined).players.find(p=>p.id==="a")).toMatchObject({cash:0,cashHidden:true});
+    expect(projectCityState(s,"b").debts?.[0]).toMatchObject({playerId:"a",amount:200});
+    const bAsMayor={...s,mayor:{...s.mayor!,mayorId:"b"}};
+    expect(mayorCanGrantLoan(projectCityState(bAsMayor,"b"),"a",200)).toBe(true);
+  });
+
+  it("hides rival balances, auction backing lists, gangster qualification, and levy targets across views",()=>{
+    let s=createInitialState("PRIV");
+    for(const [id,color] of [["a","red"],["b","blue"],["c","green"]] as const) {
+      s=apply(s,{type:"JOIN",player:{id,name:id,color}});
+    }
+    s=apply(s,{type:"SET_MODE",playerId:"a",mode:"mayor",mayorClassic:true,gangsterEnabled:true,financeEnabled:true});
+    s=apply(s,{type:"START",playerId:"a",firstPlayerId:"a",deckOrder:{chance:order,community:order},
+      setupRolls:[[{playerId:"a",dice:[6,6]},{playerId:"b",dice:[4,5]},{playerId:"c",dice:[2,3]}]]});
+    s=player(player(player(s,"a",{cash:900}),"b",{cash:2600}),"c",{cash:350});
+    s={...s,
+      gangster:{...s.gangster!,qualifying:{c:1}},
+      auction:{id:99,propertyId:6,landingPlayerId:"a",currentBid:0,eligiblePlayerIds:["a","b","c"],passedPlayerIds:[],
+        cityBacking:{limit:200,playerIds:["c"]}}};
+
+    const viewA=projectCityState(s,"a");
+    const viewB=projectCityState(s,"b");
+    const viewC=projectCityState(s,"c");
+    const spectator=projectCityState(s,undefined);
+
+    // Every player sees only their own exact cash; rivals and spectators receive cash: 0, cashHidden: true.
+    expect(viewA.players.map(p=>[p.id,p.cash,Boolean(p.cashHidden)])).toEqual([["a",900,false],["b",0,true],["c",0,true]]);
+    expect(viewB.players.map(p=>[p.id,p.cash,Boolean(p.cashHidden)])).toEqual([["a",0,true],["b",2600,false],["c",0,true]]);
+    expect(viewC.players.map(p=>[p.id,p.cash,Boolean(p.cashHidden)])).toEqual([["a",0,true],["b",0,true],["c",350,false]]);
+    expect(spectator.players.map(p=>[p.id,p.cash,Boolean(p.cashHidden)])).toEqual([["a",0,true],["b",0,true],["c",0,true]]);
+
+    // Auction cityBacking keeps limit (for treasury math) while hiding eligible playerIds from non-eligible viewers.
+    expect(viewC.auction?.cityBacking).toEqual({limit:200,playerIds:["c"]});
+    expect(viewA.auction?.cityBacking).toEqual({limit:200,playerIds:[]});
+    expect(viewB.auction?.cityBacking).toEqual({limit:200,playerIds:[]});
+    expect(spectator.auction?.cityBacking).toEqual({limit:200,playerIds:[]});
+    expect(availableCityFunds(viewA)).toBe(200);
+
+    // Gangster qualification is private to the qualifying seat.
+    expect(viewC.gangster?.qualifying).toEqual({c:1});
+    expect(viewA.gangster?.qualifying).toEqual({});
+    expect(viewB.gangster?.qualifying).toEqual({});
+    expect(spectator.gangster?.qualifying).toEqual({});
+
+    // Cash Reserve Levy signals readiness only to the sitting Mayor without leaking who qualifies or how much.
+    expect(reserveLevy(viewA)).toBeUndefined();
+    expect(viewA.mayor?.reserveLevyReady).toBe(true);
+    expect(cityPolicyAvailable(viewA,"wealth")).toBe(true);
+    expect(viewB.mayor?.reserveLevyReady).toBeUndefined();
+    expect(spectator.mayor?.reserveLevyReady).toBeUndefined();
+
+    // Enacting Cash Reserve Levy collects immediately on server and cannot be spammed twice in the same round.
+    const clean={...s,auction:undefined};
+    const levied=apply(clean,{type:"CITY_PROPOSE",playerId:"a",term:1,policy:"wealth"});
+    expect(cash(levied,"b")).toBe(2380);
+    expect(projectCityState(levied,"a").mayor?.reserveLevyReady).toBeUndefined();
+    expect(cityPolicyAvailable(levied,"wealth")).toBe(false);
+    expect(reduceGame(levied,{type:"CITY_PROPOSE",playerId:"a",term:1,policy:"wealth"}).notice).toBeTruthy();
+    const nextRound=advanceCityRound(levied);
+    expect(cityPolicyAvailable(nextRound,"wealth")).toBe(true);
   });
 
   it("records rotated Mayors in newTerm and floors paise balances for AI Mayor self-loans",()=>{

@@ -450,6 +450,61 @@ describe("City Hall on the Classic table", () => {
     expect(nextBotAction(state)).toEqual({ type: "CLAIM_RENT", playerId: "p2", claimId: state.rentClaim!.id });
   });
 
+  it("supports blind-balance trading and counter-offers in Mayor mode without leaking rival cash", () => {
+    let s = table();
+    s.properties[1]!.ownerId = "p1";
+    s.properties[3]!.ownerId = "p2";
+    s.players[1]!.cash = 300;
+    // Asking more cash than p2 actually holds must still send (no balance-probing oracle).
+    s = apply(s, {
+      type: "TRADE_OFFER", playerId: "p1", toPlayerId: "p2", offerId: "blind-1",
+      offeredCash: 0, requestedCash: 800, offeredPropertyIds: [1], requestedPropertyIds: []
+    });
+    expect(s.phase).toBe("awaitingTradeResponse");
+    // Accepting without enough cash is rejected cleanly.
+    const cantAfford = reduceGame(s, { type: "TRADE_ACCEPT", playerId: "p2", offerId: "blind-1" });
+    expect(cantAfford.notice).toBeTruthy();
+    expect(cantAfford.pendingTrade?.id).toBe("blind-1");
+    // Counter-offering within p2's own balance works, even asking cash blindly from p1.
+    s = apply(s, {
+      type: "TRADE_COUNTER", playerId: "p2", previousOfferId: "blind-1", offerId: "blind-2",
+      offeredCash: 250, requestedCash: 0, offeredPropertyIds: [], requestedPropertyIds: [1]
+    });
+    s = apply(s, { type: "TRADE_ACCEPT", playerId: "p1", offerId: "blind-2" });
+    expect(s.phase).toBe("awaitingRoll");
+    expect(s.properties[1]!.ownerId).toBe("p2");
+    expect(s.players[0]!.cash).toBe(1850);
+    expect(s.players[1]!.cash).toBe(50);
+
+    // Asking cash from a partner with an unpaid city loan is accepted as an offer and blocked only on accept.
+    s = apply(s, { type: "CITY_GRANT_LOAN", playerId: "p1", term: 1, targetId: "p2", amount: 100 });
+    expect(reduceGame(s, {
+      type: "TRADE_OFFER", playerId: "p2", toPlayerId: "p1", offerId: "loan-proposer",
+      offeredCash: 50, requestedCash: 0, offeredPropertyIds: [3], requestedPropertyIds: []
+    }).notice).toContain("city loan");
+    s = apply(s, {
+      type: "TRADE_OFFER", playerId: "p1", toPlayerId: "p2", offerId: "loan-recipient",
+      offeredCash: 0, requestedCash: 50, offeredPropertyIds: [], requestedPropertyIds: [3]
+    });
+    expect(reduceGame(s, { type: "TRADE_ACCEPT", playerId: "p2", offerId: "loan-recipient" }).notice).toContain("city loan");
+    s = apply(s, { type: "TRADE_DECLINE", playerId: "p2", offerId: "loan-recipient" });
+    expect(s.phase).toBe("awaitingRoll");
+  });
+
+  it("prevents standard bot Mayors from infinitely re-enacting a repealed decree on the same turn", () => {
+    let s = table();
+    s.mayor!.round = 2;
+    s.players[0] = { ...s.players[0]!, bot: true, cash: 300 };
+    const first = nextBotAction(s);
+    expect(first).toMatchObject({ type: "CITY_PROPOSE", playerId: "p1", policy: "credit" });
+    s = apply(s, first!);
+    for (const voter of ["p2", "p3"]) {
+      s = apply(s, { type: "CITY_VOTE", playerId: voter, term: 1, proposalId: s.mayor!.proposal!.id });
+    }
+    expect(s.mayor!.policy).toBeUndefined();
+    expect(nextBotAction(s)?.type).not.toBe("CITY_PROPOSE");
+  });
+
   it.each([[2, 170], [4, 711], [6, 1987]])("keeps Pro and standard AI games moving with %i seats", (count, seed) => {
     const random = seeded(seed), pick = (bound: number) => Math.floor(random() * bound);
     let state = createInitialState("PROS");

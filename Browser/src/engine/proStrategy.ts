@@ -117,7 +117,8 @@ export function propertyCeiling(state: GameState, player: Player, tile: Purchasa
   const development = blocked ? 0.35 : Math.min(1, Math.max(0.35, cash(state, player) / (tile.houseCost * 4)));
   const setPremium = complete ? 0.58 + 0.8 * rentPotential * development * strategy.developmentWeight
     : mine * 0.21 + (available + mine === neighbors.length ? 0.1 : 0);
-  const denial = canBlock ? strategy.denialWeight * (0.16 + Math.min(0.6, Math.max(0, cityPublicCash(state,rival)) / 2300) * rentPotential) : 0;
+  const rivalCash = state.mayor ? 700 : rival ? Math.max(0, cityPublicCash(state, rival)) : 0;
+  const denial = canBlock ? strategy.denialWeight * (0.16 + Math.min(0.6, rivalCash / 2300) * rentPotential) : 0;
   return tile.price * (0.94 + setPremium + denial + Math.min(0.35, reach * 0.35));
 }
 
@@ -134,7 +135,7 @@ export function buildingPriority(state: GameState, player: Player, tile: Purchas
   const nextStock = deed.houses === 4 ? state.bankHotels : state.bankHouses;
   if (nextStock <= 0) return -Infinity;
   const rivalCanBuild = state.bankHouses <= 6 && deed.houses === 4 && state.players.some(rival =>
-    rival.id !== player.id && !rival.bankrupt && cityPublicCash(state, rival) >= 250 &&
+    rival.id !== player.id && !rival.bankrupt && (state.mayor || cityPublicCash(state, rival) >= 250) &&
     getBoard(state.boardSize).some(member => member.kind === "property" && state.properties[member.position]?.ownerId === rival.id &&
       !state.properties[member.position]?.mortgaged && completesDistrict(state, member, rival.id)));
   const scarcity = rivalCanBuild ? 0.38 : deed.houses < 4 && state.bankHouses <= 8 ? 1.25 : 1;
