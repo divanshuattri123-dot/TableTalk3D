@@ -3,7 +3,7 @@ import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
 import { cardChoices, rememberCard } from "./cardProgress";
 import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
-  ARREST_FINE, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
+  ARREST_FINE, ARREST_MIN_ROLL, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
   capturedBy, gangsterDemandTarget, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
   reconcileGangster, resolveGangsterRefusal, validGangsterDemand, warrantVoters
 } from "./gangster";
@@ -549,9 +549,9 @@ class Table {
   gangster(action: GangsterAction) {
     const gang = this.s.gangster, desk = this.s.mayor;
     const player = this.player(action.playerId);
-    requireRule(gang && desk && gangsterStable(this.s), "Gangster actions need a free decision in Mayor mode.");
+    requireRule(gang && desk, "Gangster actions are available in Mayor mode.");
     if (action.type === "GANGSTER_ACTIVATE") {
-      requireRule(canBecomeGangster(this.s, player.id), "You are not eligible to go Wanted this turn.");
+      requireRule(canBecomeGangster(this.s, player.id), "You are not eligible to go Wanted right now.");
       if (!gang.used.includes(player.id)) gang.used.push(player.id);
       delete gang.qualifying[player.id];
       gang.wanted = { playerId: player.id, captures: {}, demandRounds: [], refused: [], warrantVotes: [] };
@@ -561,7 +561,7 @@ class Table {
     const wanted = gang.wanted;
     requireRule(wanted, "There is no Wanted player.");
     if (action.type === "GANGSTER_TRAVEL") {
-      requireRule(canGangsterTravel(this.s, player.id) && getPurchasableTile(action.propertyId, 40), "Choose a property before your first roll.");
+      requireRule(gangsterStable(this.s) && canGangsterTravel(this.s, player.id) && getPurchasableTile(action.propertyId, 40), "Choose a property before your first roll.");
       this.s.rentClaim = undefined;
       this.s.lastRoll = undefined;
       this.s.card = undefined;
@@ -571,7 +571,7 @@ class Table {
     }
     if (action.type === "GANGSTER_DEMAND") {
       const targetId = gangsterDemandTarget(this.s, action.propertyId);
-      requireRule(canDemand(this.s, player.id) && targetId, "That deed is unavailable for a demand this turn.");
+      requireRule(canDemand(this.s, player.id) && targetId, "That deed is unavailable for a demand right now.");
       const amount = action.amount;
       requireRule(Number.isSafeInteger(amount) && amount > 0, "Enter a positive whole-rupee amount.");
       wanted.demandRounds = [...wanted.demandRounds.filter(round => round >= desk.round - 1), desk.round];
@@ -582,6 +582,7 @@ class Table {
       return;
     }
     if (action.type === "GANGSTER_REPLY") {
+      requireRule(gangsterStable(this.s) || this.s.phase === "awaitingDebt", "Gangster demands can be answered during a turn or debt settlement.");
       const demand = wanted.demand;
       requireRule(demand?.id === action.demandId && demand.targetId === player.id && validGangsterDemand(this.s, demand), "This demand is no longer available.");
       if (action.pay) {
@@ -597,6 +598,7 @@ class Table {
       }
       return;
     }
+    requireRule(gangsterStable(this.s), "Gangster actions need a free decision in Mayor mode.");
     requireRule(action.type !== "GANGSTER_CAPTURE", "Refusing a demand now captures the rent automatically.");
     requireRule(wanted.playerId === action.wantedId, "This warrant refers to an earlier case.");
     if (action.type === "GANGSTER_WARRANT") {
@@ -609,9 +611,10 @@ class Table {
     requireRule(canAttemptArrest(this.s, player.id) && action.term === desk.term && action.round === desk.round &&
       die !== undefined && Number.isInteger(die) && die >= 1 && die <= 6, "This arrest attempt is no longer available.");
     gang.arrestRound = desk.round;
+    if (desk.mayorId) gang.arrestTerm = desk.term;
     gang.lastArrest = { id: this.s.nextEventId, officerId: player.id, playerId: wanted.playerId, die };
     wanted.warrantVotes = [];
-    if (die <= 3) {
+    if (die < ARREST_MIN_ROLL) {
       this.event(`${player.name} rolled ${die}. The Gangster escaped.`, "civic", { civic: "policy", playerId: player.id });
       this.pay(player.id, "bank", MISSED_ARREST_COST, "for a failed arrest");
       return;
@@ -634,8 +637,13 @@ class Table {
     requireRule(this.s.phase!=="gameOver","This match is complete.");
     if (this.s.phase==="awaitingTradeResponse") requireRule(["TRADE_ACCEPT","TRADE_DECLINE","TRADE_COUNTER"].includes(action.type),"Reply to or withdraw the trade first.");
     if (this.s.phase==="awaitingMortgageDecision") requireRule(action.type==="RESOLVE_MORTGAGES","Resolve the received mortgages first.");
-    if (this.s.phase==="awaitingDebt") requireRule("playerId" in action && this.s.debts?.[0]?.playerId===action.playerId &&
-      (action.type==="BANKRUPT" || action.type==="TRADE_OFFER" || action.type==="BUILD" && action.operation!=="build" || action.type==="MORTGAGE" && action.mortgage),"Settle the outstanding debt first.");
+    if (this.s.phase==="awaitingDebt") requireRule(
+      action.type === "GANGSTER_REPLY" && this.s.gangster?.wanted?.demand?.targetId === action.playerId ||
+      "playerId" in action && this.s.debts?.[0]?.playerId===action.playerId &&
+      (action.type==="BANKRUPT" || action.type==="TRADE_OFFER" || action.type==="GANGSTER_ACTIVATE" || action.type==="GANGSTER_DEMAND" ||
+        action.type==="BUILD" && action.operation!=="build" || action.type==="MORTGAGE" && action.mortgage),
+      "Settle the outstanding debt first."
+    );
     if (action.type === "ROLL" || action.type === "END_TURN" || action.type === "CITY_EXPRESS") {
       requireRule(!mustAttemptArrest(this.s, action.playerId), "The council warrant requires an arrest attempt before you continue.");
     }

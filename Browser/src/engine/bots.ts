@@ -1,7 +1,8 @@
 import { usesClassicRules, usesCityDecrees } from "./rules";
 import {
   arrestOfficer, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
-  capturedBy, gangsterDeeds, gangsterDemandTarget, gangsterJailFee, gangsterStable, mustAttemptArrest, validGangsterDemand, warrantVoters
+  capturedBy, gangsterDeeds, gangsterDemandTarget, gangsterJailFee, gangsterStable, hasArrestAttemptLeft,
+  hasOnlyMortgagedDeeds, mustAttemptArrest, validGangsterDemand, warrantVoters
 } from "./gangster";
 import {colorGroupTiles,getBoard,getPurchasableTile,isPurchasableTile} from './board';
 import {classicSpendableCash} from './classic';
@@ -381,50 +382,56 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
     if(legal(claim))return claim;
   }
   const desk=s.mayor;
-  if (desk && gangsterStable(s)) {
-    const gang = s.gangster!, wanted = gang.wanted, active = bot(s.activePlayerId);
-    const officer = bot(arrestOfficer(s)?.id);
-    if (wanted && officer && canAttemptArrest(s, officer.id) &&
-      (mustAttemptArrest(s, officer.id) || Object.keys(wanted.captures).length > 0 && spendable(s,officer) >= 125)) {
-      return { type:"GANGSTER_ARREST", playerId:officer.id, wantedId:wanted.playerId, round:desk.round, term:desk.term, die:dice[0] };
-    }
+  if (desk && s.gangster) {
     const rentAtRisk = (position: number) => {
       const tile = getPurchasableTile(position,s.boardSize,s.city);
       if (!tile || s.properties[position]?.mortgaged) return 0;
       return calculateRent(s,position,7) * 3 + tile.price / 5;
     };
+    const gang = s.gangster, wanted = gang.wanted;
     const demand = wanted?.demand;
     const target = bot(demand?.targetId);
-    if (demand && target && validGangsterDemand(s,demand)) {
+    if (demand && target && validGangsterDemand(s,demand) && (gangsterStable(s) || s.phase === "awaitingDebt")) {
       const reserve = botStyle(target).reserve * 0.5;
       const risk = rentAtRisk(demand.propertyId);
       return { type:"GANGSTER_REPLY", playerId:target.id, demandId:demand.id,
         pay: risk >= demand.amount && spendable(s,target) - demand.amount >= reserve };
     }
-    if (wanted && Object.keys(wanted.captures).length > 0) {
-      const voter = warrantVoters(s).find(player => player.bot && !wanted.warrantVotes.includes(player.id));
-      if (voter) return { type:"GANGSTER_WARRANT", playerId:voter.id, wantedId:wanted.playerId };
-    }
-    if (active && canBecomeGangster(s, active.id) && gangsterDeeds(s).length) return { type:"GANGSTER_ACTIVATE", playerId:active.id };
-    if (wanted && active?.id === wanted.playerId) {
-      if (canDemand(s, active.id)) {
-        const choice = gangsterDeeds(s).flatMap(propertyId => {
-          const targetId = gangsterDemandTarget(s,propertyId);
-          const risk = rentAtRisk(propertyId);
-          return targetId && risk > 0 ? [{ propertyId, risk, targetId }] : [];
-        }).sort((a,b) => b.risk - a.risk)[0];
-        if (choice) {
-          const amount = Math.max(10, Math.min(350, Math.floor(choice.risk * 0.55 / 5) * 5));
-          return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
-        }
+    if (gangsterStable(s)) {
+      const active = bot(s.activePlayerId);
+      const officer = bot(arrestOfficer(s)?.id);
+      if (wanted && officer && canAttemptArrest(s, officer.id) &&
+        (mustAttemptArrest(s, officer.id) || Object.keys(wanted.captures).length > 0 && spendable(s,officer) >= 125)) {
+        return { type:"GANGSTER_ARREST", playerId:officer.id, wantedId:wanted.playerId, round:desk.round, term:desk.term, die:dice[0] };
       }
-      if (canGangsterTravel(s,active.id)) {
-        const board = getBoard(s.boardSize,s.city).filter(isPurchasableTile);
-        const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && cityPrice(s,"deeds",tile.price).price <= spendable(s,active) - 100)
-          .sort((a,b)=>b.price-a.price)[0];
-        const safe = board.find(tile => s.properties[tile.position]?.ownerId === active.id || capturedBy(s,tile.position) === active.id);
-        const target = purchase ?? (active.cash < 450 ? safe : undefined);
-        if (target) return { type:"GANGSTER_TRAVEL", playerId:active.id, propertyId:target.position };
+      if (wanted && Object.keys(wanted.captures).length > 0 && hasArrestAttemptLeft(s)) {
+        const voter = warrantVoters(s).find(player => player.bot && !wanted.warrantVotes.includes(player.id));
+        if (voter) return { type:"GANGSTER_WARRANT", playerId:voter.id, wantedId:wanted.playerId };
+      }
+      if (active && canBecomeGangster(s, active.id) && gangsterDeeds(s).length &&
+        (hasOnlyMortgagedDeeds(s, active.id) || active.cash < 500 || desk.round >= 3 && active.cash < 900)) {
+        return { type:"GANGSTER_ACTIVATE", playerId:active.id };
+      }
+      if (wanted && active?.id === wanted.playerId) {
+        if (canDemand(s, active.id)) {
+          const choice = gangsterDeeds(s).flatMap(propertyId => {
+            const targetId = gangsterDemandTarget(s,propertyId);
+            const risk = rentAtRisk(propertyId);
+            return targetId && risk > 0 ? [{ propertyId, risk, targetId }] : [];
+          }).sort((a,b) => b.risk - a.risk)[0];
+          if (choice) {
+            const amount = Math.max(10, Math.min(350, Math.floor(choice.risk * 0.55 / 5) * 5));
+            return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
+          }
+        }
+        if (canGangsterTravel(s,active.id)) {
+          const board = getBoard(s.boardSize,s.city).filter(isPurchasableTile);
+          const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && cityPrice(s,"deeds",tile.price).price <= spendable(s,active) - 100)
+            .sort((a,b)=>b.price-a.price)[0];
+          const safe = board.find(tile => s.properties[tile.position]?.ownerId === active.id || capturedBy(s,tile.position) === active.id);
+          const target = purchase ?? (active.cash < 450 ? safe : undefined);
+          if (target) return { type:"GANGSTER_TRAVEL", playerId:active.id, propertyId:target.position };
+        }
       }
     }
   }

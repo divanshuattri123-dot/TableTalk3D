@@ -1,7 +1,7 @@
 import { classicPosition, colorGroupTiles, getBoard, railroadPositions } from "./board";
 import { usesCityDecrees } from "./rules";
 import { roundRupees } from "./currency";
-import { isWanted, updateGangsterQualification } from "./gangster";
+import { isWanted, lowestNetWorthPlayerId, updateGangsterQualification } from "./gangster";
 import { AUCTION_FUNDING, availableCityFunds, proposedAuctionFunds } from "./cityFinance";
 import type { CityFinance, FinanceAction } from "./cityFinance";
 import type { AuctionState, ColorGroup, GameState, Player, Tile } from "./types";
@@ -522,9 +522,14 @@ export function projectCityState(state: GameState, seatId?: string): GameState {
   const reserveLevyReady = desk.mayorId === ownKey && cityPolicyAvailable(state, "wealth") ? true : undefined;
   const auction = projectAuction(state.auction, ownKey);
   const suspendedAuction = projectAuction(state.suspendedAuction, ownKey);
+  const lowestWorthId = state.gangster && !state.gangster.wanted
+    ? (state.players.some(player => player.cashHidden)
+      ? Object.keys(state.gangster.qualifying)[0]
+      : lowestNetWorthPlayerId(state, player => cityPublicCash(state, player)))
+    : undefined;
   const gangster = state.gangster ? {
     ...state.gangster,
-    qualifying: ownKey && state.gangster.qualifying[ownKey] ? { [ownKey]: state.gangster.qualifying[ownKey] } : {}
+    qualifying: ownKey && lowestWorthId === ownKey ? { [ownKey]: 1 } : {}
   } : undefined;
   const { taxDeposited: _taxDeposited, reserveLevyReady: _reserveLevyReady, ...visibleDesk } = desk;
   return {

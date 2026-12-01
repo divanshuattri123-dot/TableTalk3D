@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInitialState, reduceGame } from "./reducer";
-import { advanceCityRound, cityPublicCash, nextMayor, recordRent } from "./mayor";
-import { canBecomeGangster, canDemand, capturedBy, demandsRemaining, gangsterDemandTarget, gangsterJailFee, mustAttemptArrest, updateGangsterQualification } from "./gangster";
+import { advanceCityRound, cityPublicCash, nextMayor, projectCityState, recordRent } from "./mayor";
+import { canAttemptArrest, canBecomeGangster, canDemand, capturedBy, demandsRemaining, gangsterDemandTarget, gangsterJailFee, mustAttemptArrest, updateGangsterQualification } from "./gangster";
 import { nextBotAction } from "./bots";
 import type { GameAction, GameState, Player } from "./types";
 import { planPresentation } from "../presentation/plan";
@@ -35,7 +35,6 @@ function gangsterTurn(s: GameState, n: number): GameState {
 }
 function wanted():GameState {
   const s=cash(turn(room(),"b"),"b",{cash:210});
-  s.gangster={...s.gangster!,qualifying:{b:2}};
   return act(s,{type:"GANGSTER_ACTIVATE",playerId:"b"});
 }
 function demand(s:GameState, propertyId:number, amount=120) {
@@ -59,29 +58,53 @@ describe("Gangster comeback",()=>{
     expect(advanceCityRound(oldRoom).gangster).toBeUndefined();
   });
 
-  it("qualifies a seat across two completed rounds and excludes it from future Mayor terms",()=>{
-    let s=cash(turn(room(),"c"),"c",{cash:240});
-    expect(canBecomeGangster(s,"c")).toBe(false);
-    s=advanceCityRound(s);
-    expect(s.gangster?.qualifying.c).toBe(1);
-    s=advanceCityRound(s);
-    expect(canBecomeGangster(s,"c")).toBe(true);
-    const before=structuredClone(s);
-    const next=act(s,{type:"GANGSTER_ACTIVATE",playerId:"c"});
-    expect(s).toEqual(before);
+  it("qualifies immediately with the lowest net worth at any cash amount and excludes former Gangsters from Mayor",()=>{
+    // Tied non-Mayors (b=1500, c=1500 vs Mayor a=1600) do not qualify yet.
+    expect(canBecomeGangster(turn(room(),"c"),"c")).toBe(false);
+    // Even with ₹1,000 or ₹2,000 in cash, strictly lowest net worth qualifies immediately without waiting 2 rounds.
+    const highCashLowest = cash(cash(cash(turn(room(),"c"),"a",{cash:3500}),"b",{cash:2600}),"c",{cash:2000});
+    expect(canBecomeGangster(highCashLowest,"c")).toBe(true);
+    expect(canBecomeGangster(projectCityState(highCashLowest,"c"),"c")).toBe(true);
+    expect(projectCityState(highCashLowest,"a").gangster?.qualifying).toEqual({});
+    expect(projectCityState(highCashLowest,undefined).gangster?.qualifying).toEqual({});
+
+    // Even with 6 deeds, lowest net worth qualifies immediately.
+    let sixDeeds = cash(cash(cash(turn(room(),"c"),"a",{cash:4000}),"b",{cash:3000}),"c",{cash:1000});
+    for(const id of [1,3,6,8,9,11]) sixDeeds = deed(sixDeeds, id, "c");
+    expect(canBecomeGangster(sixDeeds,"c")).toBe(true);
+
+    const before=structuredClone(highCashLowest);
+    const next=act(highCashLowest,{type:"GANGSTER_ACTIVATE",playerId:"c"});
+    expect(highCashLowest).toEqual(before);
     expect(nextMayor(next,"b")).toBe("a");
     expect(next.gangster?.used).toEqual(["c"]);
-    const taxClean=updateGangsterQualification(s,player=>cityPublicCash(s,player));
-    expect(taxClean.gangster?.qualifying.c).toBe(2);
-    const under500=advanceCityRound(deed(deed(cash(room(),"c",{cash:379}),1,"c"),3,"c"));
-    expect(under500.gangster?.qualifying.c).toBe(1);
-    const exact500=advanceCityRound(deed(deed(cash(room(),"c",{cash:380}),1,"c"),3,"c"));
-    expect(exact500.gangster?.qualifying.c).toBeUndefined();
-    let fiveDeeds=cash(room(),"c",{cash:100});
-    for(const id of [1,3,6,8,9]) fiveDeeds={...fiveDeeds,properties:{...fiveDeeds.properties,[id]:{ownerId:"c",houses:0,mortgaged:true}}};
-    expect(advanceCityRound(fiveDeeds).gangster?.qualifying.c).toBe(1);
-    const sixDeeds={...fiveDeeds,properties:{...fiveDeeds.properties,11:{ownerId:"c",houses:0 as const,mortgaged:true}}};
-    expect(advanceCityRound(sixDeeds).gangster?.qualifying.c).toBeUndefined();
+    const taxClean=updateGangsterQualification(highCashLowest,player=>cityPublicCash(highCashLowest,player));
+    expect(taxClean.gangster?.qualifying.c).toBe(1);
+  });
+
+  it("lets a player with a negative balance become Gangster during debt and settle debt via ransom", () => {
+    let s = deed(room(), 39, "c", 5);
+    s = {
+      ...cash(s, "b", { cash: -200 }),
+      phase: "awaitingDebt",
+      debtResumePhase: "awaitingEndTurn",
+      debts: [{ playerId: "b", creditorId: "a", amount: 200, reason: "rent", rent: true }]
+    };
+    expect(canBecomeGangster(s, "b")).toBe(true);
+    expect(canBecomeGangster(projectCityState(s, "b"), "b")).toBe(true);
+    s = act(s, { type: "GANGSTER_ACTIVATE", playerId: "b" });
+    expect(s.phase).toBe("awaitingDebt");
+    expect(s.gangster?.wanted?.playerId).toBe("b");
+    expect(canDemand(s, "b")).toBe(true);
+    s = act(s, { type: "GANGSTER_DEMAND", playerId: "b", propertyId: 39, amount: 250 });
+    // Even an AI victim answers immediately while the Gangster is in awaitingDebt.
+    const botReply = nextBotAction(cash(s, "c", { bot: true, botLevel: "pro" }));
+    expect(botReply).toMatchObject({ type: "GANGSTER_REPLY", playerId: "c", pay: true });
+    s = act(s, { type: "GANGSTER_REPLY", playerId: "c", demandId: s.gangster!.wanted!.demand!.id, pay: true });
+    expect(s.phase).toBe("awaitingEndTurn");
+    expect(s.debts).toBeUndefined();
+    expect(p(s, "b").cash).toBe(50);
+    expect(p(s, "a").cash).toBe(1800);
   });
 
   it("opens the Gangster option when the last owned deed is mortgaged", () => {
@@ -190,7 +213,7 @@ describe("Gangster comeback",()=>{
   });
 
   it("lets an arrested Gangster return once released if the comeback conditions still apply", () => {
-    let s = cash(deed(wanted(),1,"b"), "b", { cash: 1200 });
+    let s = cash(deed(wanted(),1,"b"), "b", { cash: 2500 });
     s = act(s, { type:"MORTGAGE", playerId:"b", propertyId:1, mortgage:true });
     s = act(s, arrest(s,6));
     expect(canBecomeGangster(turn(s,"b"),"b")).toBe(false);
@@ -204,19 +227,29 @@ describe("Gangster comeback",()=>{
     expect(nextMayor(s,"a")).toBe("c");
   });
 
-  it("enforces the warrant, charges the miss once, then arrests without changing the unrelated active turn",()=>{
+  it("enforces the warrant, limits a ruling Mayor to 1 attempt per term, escapes on 1-4 and arrests on 5-6",()=>{
     let s=turn(refuse(demand(deed(wanted(),39,"a",5),39)),"a");
     s=act(s,{type:"GANGSTER_WARRANT",playerId:"c",wantedId:"b"});
     expect(mustAttemptArrest(s,"a")).toBe(true);
     expect(reduceGame(s,{type:"ROLL",playerId:"a",dice:[1,2]}).notice).toBeTruthy();
     const before=p(s,"a").cash;
-    s=act(s,arrest(s,3));
+    // Rolling 4 now counts as an escape (1-4 escape, 5-6 arrest).
+    s=act(s,arrest(s,4));
     expect(p(s,"a").cash).toBe(before-100);
-    expect(reduceGame(s,arrest(s,4)).notice).toBeTruthy();
-    s=land(cash(round(s,2),"c",{cash:4000,position:36}),"c",[1,2]);
+    expect(s.gangster?.wanted?.playerId).toBe("b");
+    expect(canAttemptArrest(s,"a")).toBe(false);
+    expect(reduceGame(s,arrest(s,6)).notice).toBeTruthy();
+    // Even in Round 2 of the SAME Mayor term, Mayor 'a' cannot roll again.
+    s=round(s,2);
+    expect(canAttemptArrest(s,"a")).toBe(false);
+    expect(reduceGame(s,arrest(s,6)).notice).toBeTruthy();
+    // Once a new Mayor term starts (term 2, Mayor 'c'), the new Mayor gets 1 attempt and arrests on 5.
+    s={...s,mayor:{...s.mayor!,mayorId:"c",term:2,round:3,termStart:3}};
+    s=land(cash(s,"c",{cash:4000,position:36}),"c",[1,2]);
     expect(s.rentClaim?.ownerId).toBe("b");
     s=cash(s,"b",{cash:800});
-    s=act(s,arrest(s,4));
+    expect(canAttemptArrest(s,"c")).toBe(true);
+    s=act(s,{type:"GANGSTER_ARREST",playerId:"c",wantedId:"b",term:2,round:3,die:5});
     expect(s.activePlayerId).toBe("c");
     expect(s.phase).toBe("awaitingEndTurn");
     expect(s.rentClaim?.ownerId).toBe("a");
@@ -228,23 +261,25 @@ describe("Gangster comeback",()=>{
     expect(p(s,"b")).toMatchObject({cash:150,inJail:false});
   });
 
-  it("turns a fine the Gangster cannot afford into ordinary debt",()=>{
+  it("turns a fine the Gangster cannot afford into ordinary debt and prevents jail re-activation",()=>{
     let s=turn(wanted(),"a");
     s=act(s,arrest(s,6));
     expect(s.phase).toBe("awaitingDebt");
     expect(s.debts?.[0]).toMatchObject({playerId:"b",amount:340,city:true});
     expect(s.gangster?.wanted).toBeUndefined();
+    // Still in Jail -> cannot re-activate Gangster while in Jail even with negative balance.
+    expect(canBecomeGangster(s,"b")).toBe(false);
   });
 
   it("evaluates Gangster qualification after crediting the incoming Mayor's ₹100 stipend at term rotation",()=>{
     let s=cash(cash(room(),"b",{cash:250}),"c",{cash:280});
-    s={...s,mayor:{...s.mayor!,round:2,termStart:1},gangster:{...s.gangster!,qualifying:{c:1}}};
+    s={...s,mayor:{...s.mayor!,round:2,termStart:1}};
     for(const id of ["a","b","c"]) {
       s=act({...turn(s,id),phase:"awaitingEndTurn"},{type:"END_TURN",playerId:id});
     }
     expect(s.mayor?.mayorId).toBe("b");
     expect(p(s,"b").cash).toBe(350);
-    expect(s.gangster?.qualifying.c).toBe(2);
+    expect(s.gangster?.qualifying.c).toBe(1);
     expect(canBecomeGangster(turn(s,"c"),"c")).toBe(true);
   });
 });
