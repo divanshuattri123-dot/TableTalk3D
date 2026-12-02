@@ -67,6 +67,9 @@ describe("bot voice selection", () => {
     expect(mira).toMatchObject({ text: "नमस्ते!", lang: "hi-IN", voice: null });
     expect(tara.rate).toBeGreaterThan(mira.rate);
     expect(tara.pitch).toBeGreaterThan(mira.pitch);
-    expect(getVoices).toHaveBeenCalledTimes(2);
+    const firm = createBotUtterance("इतने में सौदा नहीं होगा।", "bot3", "hi-IN", "firm");
+    expect(firm.rate).toBeLessThan(tara.rate);
+    expect(firm.pitch).toBeLessThan(tara.pitch);
+    expect(getVoices).toHaveBeenCalledTimes(3);
   });
 });

@@ -93,12 +93,13 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, []);
+  const localPlayerId = session?.player.id;
   const sendBotChat = useCallback((botId: string, question: string, language?: BotChatLanguage) => {
     const text = [...question.trim()].slice(0, BOT_QUESTION_LIMIT).join("");
     if (!text || requestRef.current) return false;
     const requestId = globalThis.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${++chatSequence.current}`;
     const history = entriesRef.current.filter(entry => entry.botId === botId && entry.question).slice(-BOT_CHAT_CONTEXT_TURNS)
-      .map(({ question, reply }) => ({ question, reply }));
+      .map(({ question, reply, playerId }) => ({ question, reply, speaker: playerId === localPlayerId ? "you" as const : "another" as const }));
     if (!linkRef.current?.sendBotChat({ type: "bot_chat", requestId, botId, text, history, language })) {
       setBotChatError("The AI conversation will be available when the table reconnects.");
       return false;
@@ -108,7 +109,7 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
     setBotChatPending(true);
     setBotChatError(undefined);
     return true;
-  }, [finishBotChat]);
+  }, [finishBotChat, localPlayerId]);
   return { game: game?.roomCode === roomCode ? game : undefined, connection, error, sendAction, reconnect,
     botChatAvailable, botChatEntries, botChatError, botChatPending, sendBotChat, voiceAvailable, sendVoice, subscribeVoice };
 }

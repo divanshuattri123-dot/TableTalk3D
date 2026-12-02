@@ -98,12 +98,11 @@ export function BotConversation({ open, players, localId, connected, botsAvailab
   function speakReply(entry: BotChatEntry) {
     const replyLang = entry.commentHi && hindi ? "hi-IN" : entry.language;
     const reply = replyLang === "hi-IN" && entry.commentHi ? entry.commentHi : entry.reply;
-    const utterance = createBotUtterance(reply, entry.botId, replyLang);
+    const utterance = createBotUtterance(reply, entry.botId, replyLang, entry.tone);
     if (utterance.lang.toLowerCase().startsWith("hi") && !utterance.voice && window.speechSynthesis.getVoices().length) {
       setAudioError("This device has no Hindi speech voice. The Hindi reply is in the chat.");
       return;
     }
-    stopPlayback();
     setAudioError("");
     const finish = () => {
       if (speaking.current !== utterance) return;
@@ -174,7 +173,7 @@ export function BotConversation({ open, players, localId, connected, botsAvailab
         if (readReplies) stopPlayback();
         setReadReplies(!readReplies);
       }}>Read bot replies aloud</button>}
-      {canRead && (unreadReply || latest) && <button type="button" onClick={() => speakReply((unreadReply ?? latest)!)}>Play latest reply</button>}
+      {canRead && (unreadReply || latest) && <button type="button" onClick={() => { stopPlayback(); speakReply((unreadReply ?? latest)!); }}>Play latest reply</button>}
     </div>}
     {status && <p className="bot-conversation-status" role="status">{status}</p>}
     {!inVoice && <p className="bot-conversation-privacy">Join to speak live with friends. Closing this panel keeps voice connected.</p>}

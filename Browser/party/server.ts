@@ -3,6 +3,7 @@ import type { Connection, ConnectionContext } from "partyserver";
 import { hindiText } from "../src/network/protocol";
 import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
+import { botGameReply } from "./botGameVoice";
 import { SavedRoom } from "./roomStore";
 import {serveUnityChunks} from './chunkedAssets';
 import {hasBotDecision,chooseBotAction,botThinkDelay} from './botRunner';
@@ -73,6 +74,7 @@ export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
   private room!: SavedRoom;
   private botReplyPending = false;
+  private lastGameVoice = 0;
 
   async onStart() {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -119,7 +121,7 @@ export class GameRoom extends Server<Env> {
     if (!action) return;
     if (state !== previous) {
       this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
-      this.announceBotTrade(previous, action);
+      this.announceGameVoice(previous, state, action);
     }
     await this.scheduleBot(previous);
   }
@@ -155,6 +157,7 @@ export class GameRoom extends Server<Env> {
       const state = await this.room.apply(current => prepareMoveCards(current, withCityDraw(action) ?? action), incoming.id);
       if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ ...sender.state, seat: action.player.id });
       this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
+      if (state !== previous) this.announceGameVoice(previous, state, action);
       await this.scheduleBot(previous);
     } catch (error) {
       console.error("Room checkpoint failed", error);
@@ -198,19 +201,13 @@ export class GameRoom extends Server<Env> {
     }
   }
 
-  private announceBotTrade(previous: GameState, action: GameAction) {
-    if (action.type !== "TRADE_ACCEPT" && action.type !== "TRADE_COUNTER" && action.type !== "TRADE_DECLINE") return;
-    const trade = previous.pendingTrade;
-    if (!trade || trade.toPlayerId !== action.playerId || previous.players.find(player => player.id === trade.fromPlayerId)?.bot) return;
-    const lines: [string, string] = action.type === "TRADE_ACCEPT" ? ["You've got a deal.", "चलो, सौदा पक्का।"]
-      : action.type === "TRADE_COUNTER" ? ["What about this instead? Have a look at my counteroffer.", "अच्छा, ये वाला सौदा कैसा रहेगा? मेरा नया ऑफ़र देखो।"]
-      : ["Nice try. I'm holding on to that one for now.", "अच्छी कोशिश थी, पर ये सौदा अभी नहीं होगा।"];
-    const [reply, commentHi] = lines;
-    const entry: BotChatEntry = {
-      requestId: `trade-voice:${trade.id}:${action.type}`, botId: action.playerId, playerId: action.playerId, question: "", reply, commentHi
-    };
-    // Announce confirmed game decisions only to people who opted into listening.
-    for (const link of this.voiceConnections()) this.send(link, { type: "bot_chat_reply", entry });
+  private announceGameVoice(previous: GameState, state: GameState, action: GameAction) {
+    const comment = botGameReply(previous, state, action);
+    if (!comment || (!comment.priority && (this.botReplyPending || Date.now() - this.lastGameVoice < 8_000))) return;
+    const listeners = this.voiceConnections();
+    if (!listeners.length) return;
+    this.lastGameVoice = Date.now();
+    for (const link of listeners) this.send(link, { type: "bot_chat_reply", entry: comment.entry });
   }
 
   private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
@@ -227,9 +224,9 @@ export class GameRoom extends Server<Env> {
     this.botReplyPending = true;
     try {
       // Inference stays outside the saved move queue and the deterministic rules engine.
-      const reply = await generateBotReply(ai, state, bot, request);
+      const { reply, tone } = await generateBotReply(ai, state, bot, request);
       const entry: BotChatEntry = {
-        requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply,
+        requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply, tone,
         language: hindiText(reply) ? "hi-IN" : request.language
       };
       const seats = new Set(this.room.state.players.filter(p => !p.bot).map(p => p.id));

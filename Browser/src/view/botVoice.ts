@@ -1,5 +1,5 @@
 import { botCharacter } from "../engine/botCharacters";
-import type { BotChatLanguage } from "../network/protocol";
+import type { BotChatLanguage, BotChatTone } from "../network/protocol";
 
 const FEMALE_NAMES = /\b(swara|kavya|ananya|aarti|priya|neerja|meera|diya|aashi|lavanya|kalpana|heera|lekha|veena|samantha|zira|jenny|aria|sonia|hazel|susan)\b/;
 const MALE_NAMES = /\b(madhur|arjun|aarav|kunal|rehaan|dhruv|prabhat|hemant|ravi|rishi|alex|david|daniel|mark|guy|ryan|george)\b/;
@@ -49,16 +49,27 @@ export function selectBotVoice(
   return fallback[voiceIndex % fallback.length]?.voice;
 }
 
+const PROSODY: Record<BotChatTone, { rate: number; pitch: number }> = {
+  calm: { rate: 0, pitch: 0 },
+  playful: { rate: 0.04, pitch: 0.06 },
+  firm: { rate: -0.06, pitch: -0.08 },
+  pleased: { rate: 0.02, pitch: 0.05 },
+  disappointed: { rate: -0.08, pitch: -0.06 },
+  surprised: { rate: 0.06, pitch: 0.1 }
+};
+
 export function createBotUtterance(
   text: string,
   botId: string,
   language: BotChatLanguage = "en-IN",
+  tone: BotChatTone = "calm",
 ): SpeechSynthesisUtterance {
   const character = botCharacter(botId);
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = language;
-  utterance.rate = character.rate;
-  utterance.pitch = character.pitch;
+  const expression = PROSODY[tone] ?? PROSODY.calm;
+  utterance.rate = character.rate + expression.rate;
+  utterance.pitch = character.pitch + expression.pitch;
   const voice = selectBotVoice(window.speechSynthesis.getVoices(), botId, language);
   if (voice) utterance.voice = voice;
   return utterance;

@@ -1,6 +1,12 @@
 import type { GameAction, GameState } from "../engine/types";
 
-export interface BotChatTurn { question: string; reply: string }
+export interface BotChatTurn { question: string; reply: string; speaker?: "you" | "another" }
+export type BotChatTone = "calm" | "playful" | "firm" | "pleased" | "disappointed" | "surprised";
+export function botChatTone(value: string | undefined): BotChatTone | undefined {
+  switch (value) {
+    case "calm": case "playful": case "firm": case "pleased": case "disappointed": case "surprised": return value;
+  }
+}
 export type BotChatLanguage = "en-IN" | "hi-IN";
 export function botChatLanguage(value: unknown): BotChatLanguage | undefined {
   return value === "en-IN" || value === "hi-IN" ? value : undefined;
@@ -9,7 +15,7 @@ export function hindiText(text: string) {
   return /\p{Script=Devanagari}/u.test(text);
 }
 export interface BotChatEntry extends BotChatTurn {
-  requestId: string; botId: string; playerId: string; language?: BotChatLanguage; commentHi?: string;
+  requestId: string; botId: string; playerId: string; language?: BotChatLanguage; tone?: BotChatTone; commentHi?: string;
 }
 export const BOT_QUESTION_LIMIT = 320;
 export const BOT_REPLY_LIMIT = 560;
