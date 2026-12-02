@@ -3,7 +3,7 @@ import type { BotChatLanguage, BotChatTone } from "../src/network/protocol";
 
 export const AURA2_TTS_MODEL = "@cf/deepgram/aura-2-en";
 export const AURA1_TTS_MODEL = "@cf/deepgram/aura-1";
-export const GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+export const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 
 // Studio conversational speakers matched to each character's personality.
 const AURA2_SPEAKERS: Record<string, string> = {
@@ -77,14 +77,14 @@ export function prepareServerSpeechText(text: string, language: BotChatLanguage 
 
 /**
  * Returns true if the server can synthesize studio-grade neural audio for this line.
- * - With GEMINI_API_KEY: speaks Hindi, Hinglish, AND English via Gemini 2.5 Flash TTS.
+ * - With GEMINI_API_KEY: speaks Hindi, Hinglish, AND English via Gemini 3.8 Flash TTS.
  * - With Workers AI only: speaks all English lines via streaming Deepgram Aura-2 / Aura-1.
  */
-export function canSynthesizeOnServer(text: string, hasAi: boolean, hasGeminiKey: boolean): boolean {
+export function canSynthesizeOnServer(text: string, hasAi: boolean, hasGeminiKey: boolean, language?: BotChatLanguage): boolean {
   const cleaned = text.trim();
   if (!cleaned || cleaned.length > 420) return false;
   if (hasGeminiKey) return true;
-  return hasAi && !hindiText(cleaned);
+  return hasAi && language !== "hi-IN" && !hindiText(cleaned);
 }
 
 /** Wraps raw 24kHz 16-bit mono PCM bytes from Gemini TTS into a standard browser-playable WAV container. */
@@ -130,6 +130,7 @@ async function synthesizeGeminiTts(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetcher(endpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(2_400),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       contents: [{ parts: [{ text: `${direction} "${spoken}"` }] }],
@@ -162,7 +163,7 @@ export async function synthesizeBotSpeechStream(
   meta: VoiceClipMeta,
   deps: { ai?: TtsAiRunner; geminiApiKey?: string; fetcher?: typeof fetch },
 ): Promise<{ stream: ReadableStream<Uint8Array>; contentType: string } | { bytes: Uint8Array; contentType: string } | undefined> {
-  // 1. Google Gemini 2.5 Flash TTS (if configured): expressive native Hindi, Hinglish, AND English voices.
+  // 1. Google Gemini 3.8 Flash TTS (if configured): expressive native Hindi, Hinglish, AND English voices.
   if (deps.geminiApiKey) {
     try {
       const gemini = await synthesizeGeminiTts(deps.geminiApiKey, meta, deps.fetcher);
@@ -174,7 +175,7 @@ export async function synthesizeBotSpeechStream(
 
   // 2. Cloudflare Workers AI Deepgram Aura-1 (~600–780ms complete studio MP3 -> instant <audio> start on Chrome/Edge/Safari/iOS!)
   //    with automatic Aura-2 fallback.
-  if (!deps.ai || hindiText(meta.text)) return undefined;
+  if (!deps.ai || meta.language === "hi-IN" || hindiText(meta.text)) return undefined;
   const spoken = prepareServerSpeechText(meta.text, "en-IN");
   if (!spoken) return undefined;
 
@@ -203,6 +204,21 @@ export async function synthesizeBotSpeechStream(
   return undefined;
 }
 
+const SYNTHESIS_TIMEOUT_MS = 4_800;
+const MAX_AUDIO_BYTES = 350_000;
+
+async function limitSynthesis<T>(work: () => Promise<T>): Promise<T | undefined> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      work(),
+      new Promise<undefined>(resolve => { timer = setTimeout(resolve, SYNTHESIS_TIMEOUT_MS); })
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 const CLIP_TTL_MS = 45_000;
 const AUDIO_CACHE_TTL_MS = 180_000;
 const MAX_CLIPS = 28;
@@ -212,8 +228,10 @@ export class RoomVoiceClipCache {
   private clips = new Map<string, VoiceClipMeta>();
   private audioByTextKey = new Map<string, CachedAudioBytes>();
 
-  private textKey(meta: Pick<VoiceClipMeta, "botId" | "text" | "language">) {
-    return `${meta.botId}:${meta.language}:${meta.text.trim()}`;
+  private inFlight = new Map<string, Promise<CachedAudioBytes | undefined>>();
+
+  private textKey(meta: Pick<VoiceClipMeta, "botId" | "text" | "language" | "tone">) {
+    return `${meta.botId}:${meta.language}:${meta.tone ?? "calm"}:${meta.text.trim()}`;
   }
 
   register(clipId: string, meta: Omit<VoiceClipMeta, "expiresAt">, now = Date.now()) {
@@ -235,7 +253,7 @@ export class RoomVoiceClipCache {
     return clip;
   }
 
-  getCachedAudio(meta: Pick<VoiceClipMeta, "botId" | "text" | "language">, now = Date.now()): CachedAudioBytes | undefined {
+  getCachedAudio(meta: Pick<VoiceClipMeta, "botId" | "text" | "language" | "tone">, now = Date.now()): CachedAudioBytes | undefined {
     const key = this.textKey(meta);
     const entry = this.audioByTextKey.get(key);
     if (!entry || entry.expiresAt <= now) {
@@ -245,8 +263,8 @@ export class RoomVoiceClipCache {
     return entry;
   }
 
-  saveCachedAudio(meta: Pick<VoiceClipMeta, "botId" | "text" | "language">, bytes: Uint8Array, contentType: string, now = Date.now()) {
-    if (!bytes.byteLength || bytes.byteLength > 350_000) return;
+  saveCachedAudio(meta: Pick<VoiceClipMeta, "botId" | "text" | "language" | "tone">, bytes: Uint8Array, contentType: string, now = Date.now()) {
+    if (!bytes.byteLength || bytes.byteLength > MAX_AUDIO_BYTES) return;
     this.prune(now);
     const key = this.textKey(meta);
     this.audioByTextKey.set(key, { bytes, contentType, expiresAt: now + AUDIO_CACHE_TTL_MS });
@@ -255,6 +273,22 @@ export class RoomVoiceClipCache {
       if (oldest) this.audioByTextKey.delete(oldest);
       else break;
     }
+  }
+
+  getOrSynthesize(meta: VoiceClipMeta, build: () => Promise<{ bytes: Uint8Array; contentType: string } | undefined>) {
+    const cached = this.getCachedAudio(meta);
+    if (cached) return Promise.resolve(cached);
+    const key = this.textKey(meta);
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+
+    // Every listener hears the same audio without paying for separate inference requests.
+    const task = limitSynthesis(build).then(result => {
+      if (result) this.saveCachedAudio(meta, result.bytes, result.contentType);
+      return this.getCachedAudio(meta);
+    }).finally(() => { this.inFlight.delete(key); });
+    this.inFlight.set(key, task);
+    return task;
   }
 
   private prune(now: number) {
@@ -290,6 +324,10 @@ export async function collectStreamBytes(stream: ReadableStream<Uint8Array>): Pr
       if (value?.byteLength) {
         chunks.push(value);
         total += value.byteLength;
+        if (total > MAX_AUDIO_BYTES) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("Bot audio exceeded the response size limit.");
+        }
       }
     }
   } finally {

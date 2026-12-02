@@ -188,6 +188,7 @@ export interface GameEvent {
   cardIndex?: number;
   amount?: number;
   recipientId?: string;
+  rentPaid?: number;
   directMove?: true;
 }
 

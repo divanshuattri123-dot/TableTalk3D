@@ -383,6 +383,13 @@ export function useRoomVoice(connected: boolean, send: SendVoice, subscribe: Sub
       };
 
       const isOfferer = session.self < id;
+      pc.onnegotiationneeded = () => {
+        enqueue(session, id, peer, async () => {
+          // The first offer establishes the shared audio section. Let that finish before an answerer re-offers.
+          if ((!isOfferer && !pc.remoteDescription) || pc.signalingState !== "stable") return;
+          await sendOffer(session, id, peer);
+        });
+      };
       if (isOfferer) {
         // Offerer allocates the single audio transceiver up front (recvonly in listen-only mode, sendrecv if mic is live).
         if (typeof pc.addTransceiver === "function") {
@@ -392,7 +399,7 @@ export function useRoomVoice(connected: boolean, send: SendVoice, subscribe: Sub
         } else if (session.track && session.stream) {
           pc.addTrack(session.track, session.stream);
         }
-        enqueue(session, id, peer, () => sendOffer(session, id, peer));
+
       } else if (session.track && session.stream) {
         // Answerer attaches its mic track if live; Unified Plan binds it cleanly to the incoming offer's audio transceiver.
         pc.addTrack(session.track, session.stream);
@@ -516,25 +523,11 @@ export function useRoomVoice(connected: boolean, send: SendVoice, subscribe: Sub
             existingTx.sender.setStreams(session.stream);
           }
           existingTx.direction = "sendrecv";
-        } else if (typeof pc.addTransceiver === "function" && session.stream) {
-          peer.transceiver = pc.addTransceiver(microphone, { direction: "sendrecv", streams: [session.stream] });
         } else if (session.stream) {
+          // addTrack can reuse the incoming audio section when the first remote offer arrives.
           pc.addTrack(microphone, session.stream);
         }
-        if (pc.signalingState === "stable") {
-          peer.makingOffer = true;
-          try {
-            const offer = await pc.createOffer();
-            if (current.current !== session || session.peers.get(id) !== peer) return;
-            await pc.setLocalDescription(offer);
-            const sdp = pc.localDescription?.sdp;
-            if (sdp && current.current === session && session.peers.get(id) === peer) {
-              transport.current({ type: "voice_signal", to: id, signal: { description: { type: "offer", sdp } } });
-            }
-          } finally {
-            peer.makingOffer = false;
-          }
-        }
+        // The browser fires negotiationneeded once signaling is stable, including mid-handshake mic upgrades.
       }).catch(() => {
         if (current.current !== session || session.peers.get(id) !== peer) return;
         peer.failed = true;

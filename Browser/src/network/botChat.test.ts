@@ -93,6 +93,13 @@ describe("bot conversation", () => {
     expect(dropInput.messages[0]?.content).toContain("dropped offer from ₹350 to ₹250");
     expect(dropInput.messages[0]?.content).toContain("written in Devanagari");
 
+    const lastLine = new TextEncoder().encode('data: {"choices":[{"delta":{"content":"[firm] Deal."},"finish_reason":"stop"}]}');
+    const finalWithoutNewline = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(lastLine); controller.close(); }
+    });
+    await expect(generateBotReply({ run: async () => finalWithoutNewline }, state, bot, dropReq))
+      .resolves.toEqual({ reply: "Deal.", tone: "firm" });
+
     // SSE ReadableStream stops immediately after the first complete punchy sentence!
     const enc = new TextEncoder();
     const sse = new ReadableStream<Uint8Array>({

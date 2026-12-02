@@ -1,10 +1,10 @@
 import { Server, routePartykitRequest } from "partyserver";
 import type { Connection, ConnectionContext } from "partyserver";
-import { hindiText } from "../src/network/protocol";
+import { hinglishHindiCue } from "../src/network/protocol";
 import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
 import { botGameReply } from "./botGameVoice";
-import { bytesToDataUrl, canSynthesizeOnServer, collectStreamBytes, INLINE_AUDIO_MAX_BYTES, RoomVoiceClipCache, synthesizeBotSpeechStream } from "./botSpeech";
+import { canSynthesizeOnServer, collectStreamBytes, RoomVoiceClipCache, synthesizeBotSpeechStream } from "./botSpeech";
 import { RoomTableStory } from "./tableStory";
 import { readVoiceTranscribe, transcribeVoiceClip } from "./voiceTranscribe";
 import { SavedRoom } from "./roomStore";
@@ -98,6 +98,7 @@ export class GameRoom extends Server<Env> {
   }
 
   onClose(connection: Connection<SeatConnection>) {
+    this.lastTranscribeAt.delete(connection.id);
     if (connection.state?.voice) this.publishVoiceRoster(connection.id);
     // Complete the close handshake so a reload does not leave a half-open socket.
     connection.close(1000, "Leaving table");
@@ -216,19 +217,16 @@ export class GameRoom extends Server<Env> {
   private attachVoiceClip(entry: BotChatEntry): BotChatEntry {
     const hasAi = Boolean(this.env.AI);
     const hasGemini = Boolean(this.env.GEMINI_API_KEY);
-    const audioLang = entry.language ?? (hindiText(entry.reply) ? "hi-IN" : "en-IN");
-    if (!canSynthesizeOnServer(entry.reply, hasAi, hasGemini)) return entry;
-    this.voiceClips.register(entry.requestId, {
-      botId: entry.botId,
-      text: entry.reply,
-      language: audioLang,
-      tone: entry.tone,
-    });
-    return {
-      ...entry,
-      audioPath: `/parties/main/${encodeURIComponent(this.name)}?voice=${encodeURIComponent(entry.requestId)}`,
-      audioLanguage: audioLang,
+    const audioLanguage = entry.language ?? (hinglishHindiCue(entry.reply) ? "hi-IN" : "en-IN");
+    const register = (text: string, language: "hi-IN" | "en-IN") => {
+      if (!canSynthesizeOnServer(text, hasAi, hasGemini, language)) return undefined;
+      const id = crypto.randomUUID();
+      this.voiceClips.register(id, { botId: entry.botId, text, language, tone: entry.tone });
+      return `/parties/main/${encodeURIComponent(this.name)}?voice=${id}`;
     };
+    const audioPath = register(entry.reply, audioLanguage);
+    const audioPathHi = entry.commentHi && entry.commentHi !== entry.reply ? register(entry.commentHi, "hi-IN") : undefined;
+    return { ...entry, audioPath, audioPathHi, audioLanguage: audioPath ? audioLanguage : undefined };
   }
 
   async onRequest(request: Request): Promise<Response> {
@@ -238,57 +236,35 @@ export class GameRoom extends Server<Env> {
       "Access-Control-Allow-Headers": "Range",
     };
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-    const url = new URL(request.url);
-    const clipId = url.searchParams.get("voice");
-    if (request.method !== "GET" || !clipId) {
-      return new Response("Not found", { status: 404, headers: cors });
-    }
+    const clipId = new URL(request.url).searchParams.get("voice");
+    if (request.method !== "GET" || !clipId) return new Response("Not found", { status: 404, headers: cors });
     const clip = this.voiceClips.getClip(clipId);
     if (!clip) return new Response("Voice clip expired", { status: 404, headers: cors });
 
-    const cached = this.voiceClips.getCachedAudio(clip);
-    if (cached) {
-      return new Response(cached.bytes, {
-        status: 200,
-        headers: {
-          ...cors,
-          "Content-Type": cached.contentType,
-          "Content-Length": String(cached.bytes.byteLength),
-          "Accept-Ranges": "none",
-          "Cache-Control": "private, max-age=30",
-        },
+    let audio;
+    try {
+      audio = await this.voiceClips.getOrSynthesize(clip, async () => {
+        const result = await synthesizeBotSpeechStream(clip, {
+          ai: this.env.AI as unknown as { run(model: string, input: Record<string, unknown>, options?: { returnRawResponse?: boolean }): Promise<unknown> } | undefined,
+          geminiApiKey: this.env.GEMINI_API_KEY,
+        });
+        if (!result) return undefined;
+        return "bytes" in result
+          ? result
+          : { bytes: await collectStreamBytes(result.stream), contentType: result.contentType };
       });
+    } catch {
+      audio = undefined;
     }
-
-    const result = await synthesizeBotSpeechStream(clip, {
-      ai: this.env.AI as unknown as { run(model: string, input: Record<string, unknown>, options?: { returnRawResponse?: boolean }): Promise<unknown> } | undefined,
-      geminiApiKey: this.env.GEMINI_API_KEY,
-    });
-    if (!result) return new Response("Voice synthesis unavailable", { status: 503, headers: cors });
-
-    if ("bytes" in result) {
-      this.voiceClips.saveCachedAudio(clip, result.bytes, result.contentType);
-      return new Response(result.bytes, {
-        status: 200,
-        headers: {
-          ...cors,
-          "Content-Type": result.contentType,
-          "Content-Length": String(result.bytes.byteLength),
-          "Accept-Ranges": "none",
-          "Cache-Control": "private, max-age=30",
-        },
-      });
-    }
-
-    const [clientStream, cacheStream] = result.stream.tee();
-    this.ctx.waitUntil(
-      collectStreamBytes(cacheStream)
-        .then(bytes => this.voiceClips.saveCachedAudio(clip, bytes, result.contentType))
-        .catch(() => undefined),
-    );
-    return new Response(clientStream, {
-      status: 200,
-      headers: { ...cors, "Content-Type": result.contentType, "Cache-Control": "no-store" },
+    if (!audio) return new Response("Voice synthesis unavailable", { status: 503, headers: cors });
+    return new Response(audio.bytes, {
+      headers: {
+        ...cors,
+        "Content-Type": audio.contentType,
+        "Content-Length": String(audio.bytes.byteLength),
+        "Accept-Ranges": "none",
+        "Cache-Control": "private, max-age=30",
+      },
     });
   }
 
@@ -301,32 +277,6 @@ export class GameRoom extends Server<Env> {
     this.lastGameVoice = Date.now();
     const entry = this.attachVoiceClip(comment.entry);
     for (const link of listeners) this.send(link, { type: "bot_chat_reply", entry });
-  }
-
-  private async attachVoiceClipInline(entry: BotChatEntry): Promise<BotChatEntry> {
-    const withPath = this.attachVoiceClip(entry);
-    if (!withPath.audioPath) return withPath;
-    const clip = this.voiceClips.getClip(entry.requestId);
-    if (!clip) return withPath;
-    const cached = this.voiceClips.getCachedAudio(clip);
-    if (cached && cached.bytes.byteLength <= INLINE_AUDIO_MAX_BYTES) {
-      return { ...withPath, audioDataUrl: bytesToDataUrl(cached.bytes, cached.contentType) };
-    }
-    try {
-      const result = await synthesizeBotSpeechStream(clip, {
-        ai: this.env.AI as unknown as { run(model: string, input: Record<string, unknown>, options?: { returnRawResponse?: boolean }): Promise<unknown> } | undefined,
-        geminiApiKey: this.env.GEMINI_API_KEY,
-      });
-      if (result && "bytes" in result) {
-        this.voiceClips.saveCachedAudio(clip, result.bytes, result.contentType);
-        if (result.bytes.byteLength <= INLINE_AUDIO_MAX_BYTES) {
-          return { ...withPath, audioDataUrl: bytesToDataUrl(result.bytes, result.contentType) };
-        }
-      }
-    } catch {
-      // Keep audioPath fallback if inline synthesis fails.
-    }
-    return withPath;
   }
 
   private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
@@ -356,11 +306,12 @@ export class GameRoom extends Server<Env> {
     this.botReplyPending = true;
     try {
       // Inference stays outside the saved move queue and the deterministic rules engine.
-      const { reply, tone } = await generateBotReply(ai, state, bot, request, this.tableStory.snapshotForBot(bot.id));
+      const history = this.tableStory.dialogueForBot(state, bot.id, player.id);
+      const { reply, tone } = await generateBotReply(ai, state, bot, { ...request, history }, this.tableStory.snapshotForBot(bot.id));
       this.tableStory.recordSpokenTurn(state, player.id, bot.id, request.text, reply);
-      const entry: BotChatEntry = await this.attachVoiceClipInline({
+      const entry: BotChatEntry = this.attachVoiceClip({
         requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply, tone,
-        language: hindiText(reply) ? "hi-IN" : request.language
+        language: hinglishHindiCue(reply) ? "hi-IN" : request.language
       });
       const seats = new Set(this.room.state.players.filter(p => !p.bot).map(p => p.id));
       for (const link of this.getConnections<SeatConnection>()) {
@@ -379,7 +330,9 @@ export class GameRoom extends Server<Env> {
     };
     const seat = sender.state?.seat;
     const ai = this.env.AI;
-    if (!ai || !seat || !this.room.state.players.some(player => player.id === seat && !player.bot)) {
+    if (!ai || !seat || sender.state?.voice?.muted !== false ||
+        !this.room.state.players.some(player => player.id === seat && !player.bot) ||
+        !this.room.state.players.some(player => player.bot && !player.bankrupt)) {
       empty();
       return;
     }

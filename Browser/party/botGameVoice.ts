@@ -1,3 +1,4 @@
+import { settledRentEvents } from "./tableStory";
 import { getTile, isPurchasableTile } from "../src/engine/board";
 import type { GameAction, GameState } from "../src/engine/types";
 import type { BotChatEntry, BotChatTone, BotMicroCue } from "../src/network/protocol";
@@ -296,39 +297,25 @@ export function botGameReply(
     };
   }
 
-  // 5. Heavy rent PAID by a bot (>= ₹120) — checks eating-crow callbacks first, then fictional-budget dry humour!
-  if (action.type === "MOVE_RESULT" || action.type === "CLAIM_RENT") {
-    const rentPayer = state.players.find(player => {
-      if (!player.bot || player.bankrupt) return false;
-      const before = previous.players.find(p => p.id === player.id);
-      return before && before.cash - player.cash >= 120;
-    });
-    const rentOwner = state.players.find(player => {
-      const before = previous.players.find(p => p.id === player.id);
-      return before && player.cash - before.cash >= 120;
-    });
-    if (rentPayer && rentOwner && rentPayer.id !== rentOwner.id) {
-      const paid = (previous.players.find(p => p.id === rentPayer.id)?.cash ?? rentPayer.cash) - rentPayer.cash;
-      const deedName = getTile(rentPayer.position, state.boardSize, state.city).name;
-      const ateCrow = story?.hasAteCrowClaim(rentPayer.id, rentOwner.id);
+  // Money from a card, a city benefit, or passing GO isn't rent, even if balances move together.
+  for (const rent of settledRentEvents(previous, state)) {
+    const payer = state.players.find(player => player.id === rent.payerId);
+    const owner = state.players.find(player => player.id === rent.receiverId);
+    if (payer?.bot && !payer.bankrupt && rent.amount >= 120) {
+      const ateCrow = story?.hasAteCrowClaim(payer.id, rent.receiverId);
       const lines = ateCrow
-        ? ateCrowRentLine(rentPayer.id, paid, deedName)
-        : pickFresh(story, "heavy-rent", HEAVY_RENT_PAID_POOLS, rentPayer.id, ["Ouch, that rent hurt my balance!", "उफ़, इतना भारी किराया!", "disappointed", "sigh"]);
+        ? ateCrowRentLine(payer.id, rent.amount, getTile(rent.position, state.boardSize, state.city).name)
+        : pickFresh(story, "heavy-rent", HEAVY_RENT_PAID_POOLS, payer.id, ["Ouch, that rent hurt my balance!", "उफ़, इतना भारी किराया!", "disappointed", "sigh"]);
       return {
         priority: Boolean(ateCrow),
-        entry: makeLine(state, rentPayer.id, `rent-paid:${state.nextEventId}`, lines, rentOwner.bot ? undefined : rentOwner.id, "rent")
+        entry: makeLine(state, payer.id, `rent-paid:${state.nextEventId}`, lines, owner?.bot ? undefined : owner?.id, "rent")
       };
     }
 
-    // 6. Big rent COLLECTED by a bot (>= ₹150).
-    const rentWinner = state.players.find(player => {
-      if (!player.bot || player.bankrupt) return false;
-      const before = previous.players.find(p => p.id === player.id);
-      return before && player.cash - before.cash >= 150;
-    });
-    if (rentWinner && (action.type === "CLAIM_RENT" || (action.type === "MOVE_RESULT" && previous.pendingRoll?.playerId !== rentWinner.id))) {
-      const lines = pickFresh(story, "big-rent", BIG_RENT_COLLECTED_POOLS, rentWinner.id, ["Thanks for stopping by — rent collected!", "अच्छा किराया मिला, शुक्रिया!", "pleased", "chime"]);
-      return { priority: false, entry: makeLine(state, rentWinner.id, `rent-voice:${state.nextEventId}`, lines, undefined, "rent") };
+    const priorOwner = previous.players.find(player => player.id === rent.receiverId);
+    if (owner?.bot && !owner.bankrupt && priorOwner && rent.amount >= 150 && owner.cash - priorOwner.cash >= 150) {
+      const lines = pickFresh(story, "big-rent", BIG_RENT_COLLECTED_POOLS, owner.id, ["Thanks for stopping by — rent collected!", "अच्छा किराया मिला, शुक्रिया!", "pleased", "chime"]);
+      return { priority: false, entry: makeLine(state, owner.id, `rent-voice:${state.nextEventId}`, lines, undefined, "rent") };
     }
   }
 

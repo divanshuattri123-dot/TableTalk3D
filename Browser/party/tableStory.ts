@@ -1,5 +1,7 @@
 import { getTile } from "../src/engine/board";
 import { botCharacter } from "../src/engine/botCharacters";
+import { BOT_CHAT_CONTEXT_TURNS } from "../src/network/protocol";
+import type { BotChatTurn } from "../src/network/protocol";
 import type { GameAction, GameState } from "../src/engine/types";
 
 export interface AuctionCloseSummary {
@@ -62,6 +64,15 @@ function extractRupeeNumber(text: string): number | undefined {
   return undefined;
 }
 
+export function settledRentEvents(before: GameState, after: GameState) {
+  return after.eventLog.flatMap(event => {
+    const { playerId, recipientId, rentPaid, position } = event;
+    if (event.id < before.nextEventId || event.privateTo || !playerId || !recipientId ||
+        rentPaid === undefined || rentPaid <= 0 || position === undefined) return [];
+    return [{ payerId: playerId, receiverId: recipientId, amount: rentPaid, position }];
+  });
+}
+
 export class RoomTableStory {
   private auctionBids = new Map<string, number>();
   private activeAuctionPropertyId?: number;
@@ -69,6 +80,7 @@ export class RoomTableStory {
   private offers: OfferRecord[] = [];
   private claims: TrashTalkRecord[] = [];
   private usedLines: string[] = [];
+  private dialogue: { botId: string; playerId: string; question: string; reply: string }[] = [];
 
   recordAction(previous: GameState, state: GameState, action: GameAction): { auctionClosed?: AuctionCloseSummary } {
     if (state.notice) return {};
@@ -90,7 +102,8 @@ export class RoomTableStory {
       const deedName = getTile(propId, state.boardSize, state.city).name;
       const winnerId = state.properties[propId]?.ownerId;
       if (winnerId && previous.properties[propId]?.ownerId !== winnerId) {
-        const winningBid = Math.max(previous.auction.currentBid, this.auctionBids.get(winnerId) ?? 0);
+        const finalBid = action.type === "AUCTION_BID" && !action.pass && action.playerId === winnerId ? action.amount ?? 0 : 0;
+        const winningBid = Math.max(previous.auction.currentBid, this.auctionBids.get(winnerId) ?? 0, finalBid);
         let runnerUpId: string | undefined;
         let runnerUpBid = 0;
         for (const [bidderId, bid] of this.auctionBids) {
@@ -127,29 +140,21 @@ export class RoomTableStory {
       this.pushBeat(`${to} accepted ${from}'s trade deal.`);
     }
 
-    // Track big rent transfers (>= ₹100) for dramatic callbacks.
-    if (action.type === "MOVE_RESULT" || action.type === "CLAIM_RENT") {
-      const payer = state.players.find(p => {
-        const before = previous.players.find(bp => bp.id === p.id);
-        return before && before.cash - p.cash >= 100;
-      });
-      const receiver = state.players.find(p => {
-        const before = previous.players.find(bp => bp.id === p.id);
-        return before && p.cash - before.cash >= 100;
-      });
-      if (payer && receiver && payer.id !== receiver.id) {
-        const amount = (previous.players.find(bp => bp.id === payer.id)?.cash ?? payer.cash) - payer.cash;
-        const tileName = getTile(payer.position, state.boardSize, state.city).name;
-        this.pushBeat(`${safePlayerLabel(state, payer.id)} paid ₹${amount} rent to ${safePlayerLabel(state, receiver.id)} at ${tileName}.`);
-      }
+    for (const rent of settledRentEvents(previous, state)) {
+      if (rent.amount < 100) continue;
+      const tileName = getTile(rent.position, state.boardSize, state.city).name;
+      this.pushBeat(`${safePlayerLabel(state, rent.payerId)} paid ₹${rent.amount} in rent at ${tileName}.`);
     }
 
     return { auctionClosed };
   }
 
   recordSpokenTurn(state: GameState, playerId: string, botId: string, question: string, reply: string) {
+    this.dialogue.push({ botId, playerId, question, reply });
+    if (this.dialogue.length > 36) this.dialogue.shift();
     const label = safePlayerLabel(state, playerId);
-    const amount = extractRupeeNumber(question);
+    const makesOffer = /\b(?:i offer|i can offer|i can pay|i will pay|i would pay|i can give|i'?ll (?:pay|offer|give)|make it|my bid|final offer|for that i can do)\b|ऑफ़र|ऑफर|मैं.*(?:दूँ|दूंगा|दूँगा|दे सकता|दे सकती)|मेरी बोली/u.test(question.toLowerCase());
+    const amount = makesOffer ? extractRupeeNumber(question) : undefined;
     if (amount && amount >= 10) {
       this.recordOffer(label, botId, amount);
     }
@@ -162,6 +167,15 @@ export class RoomTableStory {
       });
       if (this.claims.length > MAX_CLAIMS) this.claims.shift();
     }
+  }
+
+  dialogueForBot(state: GameState, botId: string, currentPlayerId: string): BotChatTurn[] {
+    return this.dialogue.filter(turn => turn.botId === botId).slice(-BOT_CHAT_CONTEXT_TURNS).map(turn => ({
+      question: turn.question,
+      reply: turn.reply,
+      speaker: turn.playerId === currentPlayerId ? "you" : "another",
+      speakerLabel: safePlayerLabel(state, turn.playerId),
+    }));
   }
 
   hasAteCrowClaim(botId: string, winnerOrOwnerId: string): TrashTalkRecord | undefined {

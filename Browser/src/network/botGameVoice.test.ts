@@ -119,6 +119,7 @@ describe("game events as voice chat", () => {
     const afterRent = {
       ...beforeRent,
       nextEventId: base.nextEventId + 3,
+      eventLog: [...beforeRent.eventLog, { id: beforeRent.nextEventId, kind: "money" as const, text: "Rent paid", playerId: "ai-2", recipientId: "host", position: 39, rentPaid: 180 }],
       players: beforeRent.players.map(p => p.id === "ai-2" ? { ...p, cash: 820 } : p.id === "host" ? { ...p, cash: 1180 } : p),
     };
     const ateCrow = botGameReply(beforeRent, afterRent, { type: "CLAIM_RENT", playerId: "host", claimId: 1 }, { story });
@@ -126,6 +127,8 @@ describe("game events as voice chat", () => {
     expect(ateCrow?.entry.botId).toBe("ai-2");
     expect(ateCrow?.entry.tone).toBe("deadpan");
     expect(ateCrow?.entry.reply).toContain("₹180");
+    const cardPayment = { ...afterRent, eventLog: beforeRent.eventLog };
+    expect(botGameReply(beforeRent, cardPayment, { type: "MOVE_RESULT", playerId: "ai-2" }, { story })).toBeUndefined();
 
     // 3. Mira accepts a deal with relieved warmth, and locked hi-IN botLanguage enforces Hindi reply!
     const tradePrev = {

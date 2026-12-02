@@ -21,7 +21,8 @@ const FOLLOW_UP_NUMBER = /\b(?:[1-9]\d{1,3})\b/;
 const NON_FOLLOW_UP_SIDECHAT = /\b(?:pass me|my phone|battery|charger|dinner|lunch|water|wifi|bathroom|brb|be right back|whose turn|who's up|mute|volume|can you hear me)\b|पानी देना|खाना|चार्जर|बैटरी|किसकी बारी/u;
 // Chrome Indian-English ASR frequently transcribes "Hello Tara" as "hello Tera".
 // Only match "tera" when preceded by an English greeting so Hindi possessive "tera paisa" is never misrouted.
-const GREETING_TERA_ASR = /\b(?:hello|hey|hi)\s+tera(?=$|[\s,.?!])/u;
+const GREETING_TERA_ASR = /^(?:hello|hey|hi)\s+tera(?=$|[\s,.?!:])/u;
+const FOLLOW_UP_PRONOUNS = /\b(?:you|your|you're|you'll|yourself|tum|aap)\b|तुम्हारा|तुम्हारे|तुम्हारी|तुम|आपका|आप|तेरा|तुझे/gu;
 
 export const FOLLOW_UP_WINDOW_MS = 32_000;
 
@@ -70,7 +71,14 @@ export function addressedBot(text: string, bots: readonly { id: string }[]) {
   const spoken = text.normalize("NFC").trim().toLowerCase();
   for (const bot of bots) {
     const { name } = botCharacter(bot.id);
-    if (name === "Tara" && GREETING_TERA_ASR.test(spoken)) return bot.id;
+    if (name === "Tara") {
+      const greeting = spoken.match(GREETING_TERA_ASR);
+      if (greeting) {
+        const after = spoken.slice(greeting[0].length).trim();
+        const words = after.replace(/^[\p{P}\s]+/u, "");
+        if (!words || (!DESCRIPTION.test(words) && (QUESTION.test(words) || DIRECT_REACTION.test(words)))) return bot.id;
+      }
+    }
     for (const alias of [name.toLowerCase(), ...(HINDI_ALIASES[name] ?? [])]) {
       const pattern = new RegExp(`(?<![\\p{L}\\p{M}])${escapeRegExp(alias)}(?![\\p{L}\\p{M}])`, "u");
       const match = pattern.exec(spoken);
@@ -115,8 +123,10 @@ export function resolveVoiceTarget(
 
   if (activeValid && activeExchange) {
     const wordCount = spoken.split(/\s+/).filter(Boolean).length;
+    // A generic second-person pronoun does not identify the bot in a room with friends.
+    const followUpWords = humanNames.length ? spoken.replace(FOLLOW_UP_PRONOUNS, " ") : spoken;
     if (wordCount >= 2 && (
-      FOLLOW_UP_DIRECT.test(spoken)
+      FOLLOW_UP_DIRECT.test(followUpWords)
       || (FOLLOW_UP_NUMBER.test(spoken) && /\b(?:final|max|last|best|give|pay|take|deal|offer|for|only|just|make it|how about)\b|आखिरी|फ़ाइनल|फाइनल|दूँगा|दूँगी|लोगे|लेगी|मान|रुपये|में/u.test(spoken))
     )) {
       return { botId: activeExchange.botId, isFollowUp: true };
@@ -138,7 +148,7 @@ export function resolveVoiceTarget(
 }
 
 function normalizeForEcho(text: string) {
-  return text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  return text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 export function isLikelyBotEcho(spoken: string, recentBotReplies: readonly string[]): boolean {
@@ -150,7 +160,7 @@ export function isLikelyBotEcho(spoken: string, recentBotReplies: readonly strin
   for (const reply of recentBotReplies) {
     const normReply = normalizeForEcho(reply);
     if (!normReply) continue;
-    if (normReply.includes(normSpoken) || (normSpoken.length >= 12 && normSpoken.includes(normReply))) {
+    if (` ${normReply} `.includes(` ${normSpoken} `) || (normSpoken.length >= 12 && ` ${normSpoken} `.includes(` ${normReply} `))) {
       return true;
     }
     const replySet = new Set(normReply.split(" ").filter(word => word.length > 1));

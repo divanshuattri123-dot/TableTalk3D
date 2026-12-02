@@ -145,6 +145,7 @@ export function VoiceChannel({
   const voiceMode: VoiceSelectionMode = botLanguage === "en-IN" ? "locked" : "bilingual";
 
   const [botSpeaking, setBotSpeaking] = useState(false);
+  const [botAudioBlocked, setBotAudioBlocked] = useState(false);
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [recognitionCooldown, setRecognitionCooldown] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -161,6 +162,7 @@ export function VoiceChannel({
 
   const activeExchangeRef = useRef<ActiveVoiceExchange | undefined>(undefined);
   const speechQueueRef = useRef<QueuedSpeech[]>([]);
+  const blockedSpeechRef = useRef<QueuedSpeech | undefined>(undefined);
   const speakingRef = useRef(false);
   const userSpeakingRef = useRef(false);
   const remoteSpeakingRef = useRef(voice.remoteSpeaking);
@@ -253,6 +255,8 @@ export function VoiceChannel({
     window.clearTimeout(startWatchdogRef.current);
     window.clearTimeout(cooldownTimerRef.current);
     speechQueueRef.current = [];
+    blockedSpeechRef.current = undefined;
+    setBotAudioBlocked(false);
     speakingRef.current = false;
     setBotSpeaking(false);
     setRecognitionCooldown(false);
@@ -263,14 +267,9 @@ export function VoiceChannel({
   }, [canSpeak, stopAudioElement]);
 
   const flushSpeechQueue = useCallback((waitedMs = 0) => {
-    if (!speakerOnRef.current || speakingRef.current) return;
+    if (!speakerOnRef.current || speakingRef.current || blockedSpeechRef.current) return;
     const next = speechQueueRef.current[0];
     if (!next) return;
-    if (!next.audioUrl && !canSpeak) {
-      speechQueueRef.current.shift();
-      return;
-    }
-
     // Defer briefly if a friend or the local player is actively talking so bots don't interrupt.
     if ((remoteSpeakingRef.current || userSpeakingRef.current) && waitedMs < REMOTE_SPEECH_DEFER_MS) {
       window.clearTimeout(deferTimerRef.current);
@@ -291,12 +290,19 @@ export function VoiceChannel({
       { text: next.text, at: now },
     ];
 
+    let browserSpeechActive = false;
+    let autoplayBlocked = false;
     const finish = () => {
       if (epoch !== playbackEpochRef.current) return;
       window.clearTimeout(safetyTimerRef.current);
       window.clearTimeout(startWatchdogRef.current);
       if (!speakingRef.current) return;
       speakingRef.current = false;
+      stopAudioElement();
+      if (browserSpeechActive) {
+        browserSpeechActive = false;
+        try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
+      }
       setBotSpeaking(false);
       // Record end-of-speech timestamp for echo rejection so long replies stay protected after finishing.
       const finishedAt = Date.now();
@@ -316,9 +322,25 @@ export function VoiceChannel({
       }
     };
 
+    const failBrowserSpeech = (speechBlocked = false) => {
+      if (epoch !== playbackEpochRef.current) return;
+      if (autoplayBlocked || speechBlocked) {
+        blockedSpeechRef.current = next;
+        setBotAudioBlocked(true);
+      } else if (next.language === "hi-IN") {
+        showNotice("Hindi voice playback is unavailable on this device.");
+      }
+      finish();
+    };
+
     const launchBrowserSpeech = () => {
       if (epoch !== playbackEpochRef.current || !speakingRef.current || !speakerOnRef.current) return;
-      if (!canSpeak) { finish(); return; }
+      if (!canSpeak) { failBrowserSpeech(); return; }
+      const availableVoices = window.speechSynthesis.getVoices();
+      if (next.language === "hi-IN" && availableVoices.length && !hasHindiCapableVoice(availableVoices)) {
+        failBrowserSpeech();
+        return;
+      }
       let started = false;
       let retried = false;
       let activeUtterance: SpeechSynthesisUtterance | undefined;
@@ -333,10 +355,14 @@ export function VoiceChannel({
           window.clearTimeout(startWatchdogRef.current);
         };
         utterance.onend = () => {
-          if (utterance === activeUtterance) finish();
+          if (utterance !== activeUtterance || epoch !== playbackEpochRef.current) return;
+          browserSpeechActive = false;
+          finish();
         };
-        utterance.onerror = () => {
-          if (utterance === activeUtterance) finish();
+        utterance.onerror = event => {
+          if (utterance !== activeUtterance || epoch !== playbackEpochRef.current) return;
+          browserSpeechActive = false;
+          failBrowserSpeech(event.error === "not-allowed");
         };
         // Cloud neural voices (Edge/Chrome) occasionally stall silently before onstart; retry once quickly after 1.8s.
         window.clearTimeout(startWatchdogRef.current);
@@ -348,9 +374,10 @@ export function VoiceChannel({
             try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
             window.setTimeout(launchUtterance, 60);
           } else {
-            finish();
+            failBrowserSpeech();
           }
         }, 1_800);
+        browserSpeechActive = true;
         window.speechSynthesis.speak(utterance);
       };
 
@@ -412,8 +439,11 @@ export function VoiceChannel({
 
         audio.volume = 1;
         audio.src = next.audioUrl;
-        void audio.play().catch(() => {
-          if (!audioStarted) fallbackToBrowser();
+        void audio.play().catch((playError: unknown) => {
+          if (!audioStarted && epoch === playbackEpochRef.current) {
+            autoplayBlocked = playError instanceof DOMException && playError.name === "NotAllowedError";
+            fallbackToBrowser();
+          }
         });
         return;
       }
@@ -422,11 +452,11 @@ export function VoiceChannel({
     } catch {
       finish();
     }
-  }, [canSpeak, stopAudioElement, voiceMode]);
+  }, [canSpeak, showNotice, stopAudioElement, voiceMode]);
 
   // Allow natural human interruption (barge-in): cuts off the bot cleanly mid-sentence without losing echo protection.
   const handleBargeIn = useCallback(() => {
-    if (!speakingRef.current) return;
+    if (!speakingRef.current) return false;
     playbackEpochRef.current += 1;
     window.clearTimeout(deferTimerRef.current);
     window.clearTimeout(safetyTimerRef.current);
@@ -436,6 +466,8 @@ export function VoiceChannel({
     speakingRef.current = false;
     setBotSpeaking(false);
     setRecognitionCooldown(false);
+    const recentSpeech = recentBotSpeechRef.current.at(-1);
+    if (recentSpeech) recentSpeech.at = Date.now();
     if (activeExchangeRef.current) {
       activeExchangeRef.current = { ...activeExchangeRef.current, updatedAt: Date.now() };
     }
@@ -443,6 +475,7 @@ export function VoiceChannel({
     if (canSpeak) {
       try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
     }
+    return true;
   }, [canSpeak, stopAudioElement]);
 
   // Immediately stop bot speech when the speaker toggle is turned off.
@@ -461,21 +494,17 @@ export function VoiceChannel({
     const newEntries = entries.filter(entry => !seenEntriesRef.current.has(entry.requestId));
     if (!newEntries.length) return;
 
-    const availableVoices = canSpeak ? window.speechSynthesis.getVoices() : [];
-    const hindiVoiceReady = !availableVoices.length || hasHindiCapableVoice(availableVoices);
-
     for (const entry of newEntries) {
       seenEntriesRef.current.add(entry.requestId);
       const isDirectReply = Boolean(entry.question);
       const wantsHindi = botLanguage === "hi-IN"
-        ? Boolean(entry.commentHi || hindiText(entry.reply))
+        ? Boolean(entry.commentHi || entry.language === "hi-IN" || entry.audioLanguage === "hi-IN" || hindiText(entry.reply))
         : botLanguage === "en-IN"
           ? false
           : entry.commentHi
             ? preferredLanguage === "hi-IN"
             : hindiText(entry.reply) || entry.language === "hi-IN";
-      // For dual-language board reactions on desktop browsers lacking a Hindi TTS voice, fall back to English so audio is never silent.
-      const useHindi = wantsHindi && (hindiVoiceReady || !entry.commentHi || hindiText(entry.reply));
+      const useHindi = wantsHindi;
       const spokenText = (useHindi && entry.commentHi ? entry.commentHi : entry.reply).trim();
       const spokenLang: BotChatLanguage = useHindi ? "hi-IN" : "en-IN";
 
@@ -500,11 +529,11 @@ export function VoiceChannel({
         continue;
       }
 
-      const audioMatchesText = Boolean(entry.audioDataUrl || entry.audioPath) && (!entry.audioLanguage || entry.audioLanguage === spokenLang)
-        && !(useHindi && entry.commentHi && entry.commentHi !== entry.reply);
-      const audioUrl = audioMatchesText
-        ? (entry.audioDataUrl ?? (entry.audioPath ? `${serverAudioOrigin()}${entry.audioPath}` : undefined))
-        : undefined;
+      const usingAlternateHindi = useHindi && Boolean(entry.commentHi && spokenText !== entry.reply.trim());
+      const primaryLanguage = entry.audioLanguage ?? entry.language ?? (hindiText(entry.reply) ? "hi-IN" : "en-IN");
+      const audioPath = usingAlternateHindi ? entry.audioPathHi : primaryLanguage === spokenLang ? entry.audioPath : undefined;
+      const audioDataUrl = !usingAlternateHindi && primaryLanguage === spokenLang ? entry.audioDataUrl : undefined;
+      const audioUrl = audioDataUrl ?? (audioPath ? `${serverAudioOrigin()}${audioPath}` : undefined);
 
       speechQueueRef.current.push({
         id: entry.requestId,
@@ -592,9 +621,18 @@ export function VoiceChannel({
     if (voiceError && voice.micOn && !voice.error) showNotice(voiceError);
   }, [showNotice, voice.error, voice.micOn, voiceError]);
 
+  const audioBlocked = voice.audioBlocked || botAudioBlocked;
   const onSpeakerTap = () => {
-    if (voice.speakerOn && voice.audioBlocked) {
+    if (voice.speakerOn && audioBlocked) {
       voice.enableAudio();
+      unlockBotAudio();
+      if (canSpeak) warmBotSpeech(preferredLanguage, voiceMode);
+      if (blockedSpeechRef.current) {
+        speechQueueRef.current.unshift(blockedSpeechRef.current);
+        blockedSpeechRef.current = undefined;
+        setBotAudioBlocked(false);
+        flushSpeechQueue(0);
+      }
       showNotice(undefined);
       setAnnouncement("Table audio unlocked");
       return;
@@ -630,7 +668,7 @@ export function VoiceChannel({
   const micLive = micActive && (voice.localSpeaking || userSpeaking);
   const activeNotice = transientNotice ?? (error && !/already answered|answering/i.test(error) ? error : undefined);
 
-  const speakerLabel = voice.audioBlocked && speakerActive
+  const speakerLabel = audioBlocked && speakerActive
     ? "Tap to unlock table audio from friends and AI players"
     : speakerActive
       ? "Speaker on. Tap to mute friends and AI players."
@@ -651,14 +689,14 @@ export function VoiceChannel({
           data-control="speaker"
           data-active={speakerActive}
           data-speaking={speakerLive}
-          data-blocked={voice.audioBlocked && speakerActive}
+          data-blocked={audioBlocked && speakerActive}
           aria-pressed={speakerActive}
           aria-label={speakerLabel}
           title={speakerLabel}
           onClick={onSpeakerTap}
         >
           <SpeakerIcon muted={!speakerActive} />
-          {voice.audioBlocked && speakerActive && <span className="voice-unlock-dot" aria-hidden="true" />}
+          {audioBlocked && speakerActive && <span className="voice-unlock-dot" aria-hidden="true" />}
         </button>
 
         <button

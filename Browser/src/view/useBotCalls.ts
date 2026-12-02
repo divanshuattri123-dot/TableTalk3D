@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import type { BotChatLanguage } from "../network/protocol";
 
 const END_OF_SPEECH_PAUSE_MS = 40;
-const INTERIM_FALLBACK_PAUSE_MS = 480;
 
 // Universal 16kHz PCM WAV VAD & barge-in thresholds (works identically on Edge, Chrome, Firefox, Safari).
 const TARGET_SAMPLE_RATE = 16_000;
+const WAV_HEADER_BYTES = 44;
+const MAX_AUDIO_BASE64 = 335_000;
+const MAX_PCM_SAMPLES = Math.floor((MAX_AUDIO_BASE64 / 4 * 3 - WAV_HEADER_BYTES) / 2);
 const PREROLL_MS = 220;
 const VAD_START_RMS = 0.011;
 const VAD_KEEP_RMS = 0.008;
 const VAD_SILENCE_STOP_MS = 280;
-const VAD_MAX_CLIP_MS = 8_500;
 const VAD_MIN_LOUD_FRAMES = 2;
 const BARGE_IN_RMS = 0.068;
 const BARGE_IN_FRAMES = 4;
@@ -58,7 +59,7 @@ function encodePcmWavBase64(chunks: readonly Float32Array[], sampleRate: number)
   let totalSamples = 0;
   for (const c of chunks) totalSamples += c.length;
   const dataBytes = totalSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataBytes);
+  const buffer = new ArrayBuffer(WAV_HEADER_BYTES + dataBytes);
   const view = new DataView(buffer);
   const writeStr = (offset: number, str: string) => {
     for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
@@ -77,7 +78,7 @@ function encodePcmWavBase64(chunks: readonly Float32Array[], sampleRate: number)
   writeStr(36, "data");
   view.setUint32(40, dataBytes, true);
 
-  let offset = 44;
+  let offset = WAV_HEADER_BYTES;
   for (const chunk of chunks) {
     for (let i = 0; i < chunk.length; i += 1) {
       const clamped = Math.max(-1, Math.min(1, chunk[i] ?? 0));
@@ -108,7 +109,7 @@ export function useBotCalls(
   onWords: (words: string, detectedLanguage?: BotChatLanguage) => void,
   onSpeakingChange?: (speaking: boolean) => void,
   onTranscribe?: TranscribeAudio,
-  onBargeIn?: () => void,
+  onBargeIn?: () => boolean,
 ) {
   const browser = typeof window !== "undefined" ? (window as Window & {
     SpeechRecognition?: new () => VoiceRecognition;
@@ -128,13 +129,15 @@ export function useBotCalls(
   pausedRef.current = paused;
 
   const [useWhisperFallback, setUseWhisperFallback] = useState(() => !Recognition || isNativeEdgeRecognition(Recognition));
+  const [bargeInActive, setBargeInActive] = useState(false);
   const [voiceError, setVoiceError] = useState<string>();
+  const canBargeIn = Boolean(onBargeIn);
 
   // Path A: Browser native SpeechRecognition (fast, zero server cost on Chrome / Safari / Android).
   useEffect(() => {
     setVoiceError(undefined);
-    if (useWhisperFallback || !enabled || paused || !track || !Recognition) {
-      if (!useWhisperFallback) latestSpeaking.current?.(false);
+    if (useWhisperFallback || !enabled || paused || bargeInActive || !track || !Recognition) {
+      if (!useWhisperFallback && !bargeInActive) latestSpeaking.current?.(false);
       return;
     }
     const recognizer = new Recognition();
@@ -142,7 +145,7 @@ export function useBotCalls(
     let restart: number | undefined;
     let flushTimer: number | undefined;
     let finalBuffer = "";
-    let interimBuffer = "";
+    let nextFinalIndex = 0;
     let useTrackArg = true;
     let emptyResults = 0;
     let networkErrors = 0;
@@ -158,9 +161,8 @@ export function useBotCalls(
 
     const flush = () => {
       clearFlush();
-      const assembled = [finalBuffer, interimBuffer].join(" ").replace(/\s+/g, " ").trim();
+      const assembled = finalBuffer.replace(/\s+/g, " ").trim();
       finalBuffer = "";
-      interimBuffer = "";
       latestSpeaking.current?.(false);
       if (active && !pausedRef.current && assembled) {
         latest.current(assembled);
@@ -187,6 +189,7 @@ export function useBotCalls(
 
     const start = () => {
       if (!active || pausedRef.current || track.readyState !== "live") return;
+      nextFinalIndex = 0;
       try {
         if (useTrackArg) recognizer.start(track);
         else recognizer.start();
@@ -201,7 +204,6 @@ export function useBotCalls(
 
     recognizer.onresult = event => {
       if (!active || pausedRef.current) return;
-      let addedFinal = false;
       let nextInterim = "";
       let gotAnyText = false;
       for (let i = event.resultIndex ?? 0; i < event.results.length; i += 1) {
@@ -209,10 +211,10 @@ export function useBotCalls(
         const transcript = result?.[0]?.transcript?.trim();
         if (!transcript) continue;
         gotAnyText = true;
-        if (result.isFinal) {
+        if (result.isFinal && i >= nextFinalIndex) {
           finalBuffer = `${finalBuffer} ${transcript}`.trim();
-          addedFinal = true;
-        } else {
+          nextFinalIndex = i + 1;
+        } else if (!result.isFinal) {
           nextInterim = `${nextInterim} ${transcript}`.trim();
         }
       }
@@ -223,10 +225,13 @@ export function useBotCalls(
       }
       emptyResults = 0;
       networkErrors = 0;
-      interimBuffer = nextInterim;
-      if (finalBuffer || interimBuffer) {
+      if (nextInterim) {
+        // An interim result may change completely before it becomes final.
+        clearFlush();
         latestSpeaking.current?.(true);
-        scheduleFlush(addedFinal && !interimBuffer ? END_OF_SPEECH_PAUSE_MS : INTERIM_FALLBACK_PAUSE_MS);
+      } else if (finalBuffer) {
+        latestSpeaking.current?.(true);
+        scheduleFlush(END_OF_SPEECH_PAUSE_MS);
       }
     };
 
@@ -241,7 +246,7 @@ export function useBotCalls(
     };
 
     recognizer.onend = () => {
-      if (finalBuffer || interimBuffer) flush();
+      flush();
       if (active && !pausedRef.current) restart = window.setTimeout(start, 300);
     };
 
@@ -252,16 +257,15 @@ export function useBotCalls(
       clearFlush();
       window.clearTimeout(restart);
       finalBuffer = "";
-      interimBuffer = "";
       latestSpeaking.current?.(false);
       try { recognizer.abort(); } catch { /* Already stopped. */ }
     };
-  }, [Recognition, enabled, locale, paused, track, useWhisperFallback]);
+  }, [Recognition, bargeInActive, enabled, locale, paused, track, useWhisperFallback]);
 
   // Path B: Universal 16kHz PCM WAV Pre-Roll Ring Buffer -> Workers AI Whisper fallback + Barge-in detector.
   // Stays lightweight and runs whenever Whisper fallback is active OR to detect deliberate user barge-in while a bot talks.
   useEffect(() => {
-    const needAudioPump = enabled && Boolean(track) && (useWhisperFallback || Boolean(onBargeIn));
+    const needAudioPump = enabled && (useWhisperFallback || canBargeIn);
     if (!needAudioPump || !track) {
       if (useWhisperFallback) latestSpeaking.current?.(false);
       return;
@@ -285,10 +289,11 @@ export function useBotCalls(
     const maxPreRollSamples = Math.round((TARGET_SAMPLE_RATE * PREROLL_MS) / 1000);
 
     let capturing = false;
+    let capturingBargeIn = false;
     let capturedChunks: Float32Array[] = [];
+    let capturedSamples = 0;
     let loudFrames = 0;
     let lastLoudChunkIndex = 0;
-    let speechStartedAt = 0;
     let lastLoudAt = 0;
     let transcribing = false;
     let bargeInStreak = 0;
@@ -312,21 +317,38 @@ export function useBotCalls(
 
     const resetCapture = () => {
       capturing = false;
+      capturingBargeIn = false;
       capturedChunks = [];
+      capturedSamples = 0;
       loudFrames = 0;
       lastLoudChunkIndex = 0;
       latestSpeaking.current?.(false);
+    };
+
+    const startCapture = (now: number, bargeInFrames = 0) => {
+      capturing = true;
+      capturingBargeIn = bargeInFrames > 0;
+      capturedChunks = capturingBargeIn ? preRoll.slice(-bargeInFrames) : [...preRoll];
+      capturedSamples = capturedChunks.reduce((total, chunk) => total + chunk.length, 0);
+      loudFrames = bargeInFrames || 1;
+      lastLoudChunkIndex = capturedChunks.length - 1;
+      lastLoudAt = now;
+      latestSpeaking.current?.(true);
+      if (capturingBargeIn) setBargeInActive(true);
     };
 
     const flushClip = () => {
       // Trim trailing dead-air frames (keep ~60ms natural tail) so WAV uploads stay small and STT decodes faster.
       const trimmedChunks = capturedChunks.slice(0, Math.min(capturedChunks.length, lastLoudChunkIndex + 2));
       const validFrames = loudFrames;
+      const wasBargeIn = capturingBargeIn;
       resetCapture();
-      if (!active || pausedRef.current || !useWhisperFallback || !latestTranscribe.current) return;
-      if (validFrames < VAD_MIN_LOUD_FRAMES || !trimmedChunks.length) return;
+      if (!active || pausedRef.current || (!useWhisperFallback && !wasBargeIn) || !latestTranscribe.current
+        || validFrames < VAD_MIN_LOUD_FRAMES || !trimmedChunks.length) {
+        if (wasBargeIn) setBargeInActive(false);
+        return;
+      }
       const base64 = encodePcmWavBase64(trimmedChunks, TARGET_SAMPLE_RATE);
-      if (base64.length < 700 || base64.length > 335_000) return;
       transcribing = true;
       void latestTranscribe.current(base64, locale)
         .then(result => {
@@ -335,7 +357,10 @@ export function useBotCalls(
           }
         })
         .catch(() => undefined)
-        .finally(() => { transcribing = false; });
+        .finally(() => {
+          transcribing = false;
+          if (active && wasBargeIn) setBargeInActive(false);
+        });
     };
 
     processor.onaudioprocess = event => {
@@ -349,7 +374,7 @@ export function useBotCalls(
       const rms = Math.sqrt(sum / channel.length);
       const now = Date.now();
 
-      // Always keep a tiny 480ms pre-roll ring buffer so the first syllable of "Hello" or a barge-in is never clipped!
+      // Keep the beginning of a phrase available when speech crosses the activity threshold.
       const pcm16k = downsampleTo16k(channel, inputSampleRate);
       preRoll.push(pcm16k);
       preRollSamples += pcm16k.length;
@@ -358,14 +383,17 @@ export function useBotCalls(
         if (dropped) preRollSamples -= dropped.length;
       }
 
-      // If a bot is speaking (paused), never record bot echo — only watch for sustained loud human barge-in!
-      if (pausedRef.current) {
+      // During playback, retain only the sustained loud frames that triggered an interruption.
+      if (pausedRef.current && !capturingBargeIn) {
         if (capturing) resetCapture();
         if (rms >= BARGE_IN_RMS) {
           bargeInStreak += 1;
           if (bargeInStreak >= BARGE_IN_FRAMES) {
+            const interrupted = latestBargeIn.current?.();
+            if (interrupted && !transcribing && latestTranscribe.current) {
+              startCapture(now, bargeInStreak);
+            }
             bargeInStreak = 0;
-            latestBargeIn.current?.();
           }
         } else {
           bargeInStreak = 0;
@@ -374,26 +402,22 @@ export function useBotCalls(
       }
       bargeInStreak = 0;
 
-      if (!useWhisperFallback) return;
+      if (!useWhisperFallback && !capturingBargeIn) return;
 
       if (!capturing) {
         if (!transcribing && rms >= VAD_START_RMS) {
-          capturing = true;
-          capturedChunks = [...preRoll];
-          loudFrames = 1;
-          lastLoudChunkIndex = capturedChunks.length - 1;
-          speechStartedAt = now;
-          lastLoudAt = now;
-          latestSpeaking.current?.(true);
+          startCapture(now);
         }
       } else {
-        capturedChunks.push(pcm16k);
+        const chunk = pcm16k.subarray(0, MAX_PCM_SAMPLES - capturedSamples);
+        capturedChunks.push(chunk);
+        capturedSamples += chunk.length;
         if (rms >= VAD_KEEP_RMS) {
           loudFrames += 1;
           lastLoudChunkIndex = capturedChunks.length - 1;
           lastLoudAt = now;
         }
-        if (now - lastLoudAt >= VAD_SILENCE_STOP_MS || now - speechStartedAt >= VAD_MAX_CLIP_MS) {
+        if (now - lastLoudAt >= VAD_SILENCE_STOP_MS || capturedSamples >= MAX_PCM_SAMPLES) {
           flushClip();
         }
       }
@@ -402,6 +426,7 @@ export function useBotCalls(
     return () => {
       active = false;
       resetCapture();
+      setBargeInActive(false);
       preRoll = [];
       preRollSamples = 0;
       if (processor) processor.onaudioprocess = null;
@@ -410,7 +435,7 @@ export function useBotCalls(
       try { silentGain?.disconnect(); } catch { /* Ignore. */ }
       if (ctx && ctx.state !== "closed") void ctx.close().catch(() => undefined);
     };
-  }, [enabled, locale, onBargeIn, track, useWhisperFallback]);
+  }, [canBargeIn, enabled, locale, track, useWhisperFallback]);
 
   return { canRecognize: Boolean(Recognition || onTranscribe), voiceError };
 }

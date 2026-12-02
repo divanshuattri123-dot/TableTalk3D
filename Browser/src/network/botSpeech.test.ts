@@ -14,6 +14,7 @@ describe("server neural bot speech synthesis", () => {
   it("gates server TTS by language and available provider and cleans spoken text", () => {
     expect(canSynthesizeOnServer("Hey Tara, ready to trade?", true, false)).toBe(true);
     expect(canSynthesizeOnServer("अरे तारा, ढाई सौ फाइनल है?", true, false)).toBe(false);
+    expect(canSynthesizeOnServer("Tara, dhai sau final hai?", true, false, "hi-IN")).toBe(false);
     expect(canSynthesizeOnServer("अरे तारा, ढाई सौ फाइनल है?", false, true)).toBe(true);
     expect(prepareServerSpeechText("[playful] ₹350 — deal!", "en-IN")).toBe("350 rupees, deal!");
     expect(prepareServerSpeechText("[firm] ₹250 — बहुत कम है।", "hi-IN")).toBe("250 रुपये, बहुत कम है।");
@@ -46,7 +47,7 @@ describe("server neural bot speech synthesis", () => {
     expect(fallbackRun).toHaveBeenCalledWith(AURA2_TTS_MODEL, { text: "Nice try.", speaker: "apollo" }, { returnRawResponse: true });
   });
 
-  it("supports Gemini 2.5 Flash TTS for Hindi & English and wraps 24kHz PCM into valid WAV", async () => {
+  it("supports Gemini 3.8 Flash TTS for Hindi & English and wraps 24kHz PCM into valid WAV", async () => {
     const pcm = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
     const wav = pcm24kToWav(pcm);
     expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
@@ -68,6 +69,17 @@ describe("server neural bot speech synthesis", () => {
     );
     expect(res && "bytes" in res && res.contentType === "audio/wav").toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares one synthesis between simultaneous listeners and keeps delivery tones separate", async () => {
+    const cache = new RoomVoiceClipCache();
+    const clip = { botId: "ai-1", text: "Nice try.", language: "en-IN" as const, tone: "deadpan" as const, expiresAt: Date.now() + 5000 };
+    const build = vi.fn(async () => ({ bytes: new Uint8Array([1, 2, 3]), contentType: "audio/mpeg" }));
+    const [first, second] = await Promise.all([cache.getOrSynthesize(clip, build), cache.getOrSynthesize(clip, build)]);
+    expect(first).toBe(second);
+    expect(first?.bytes).toEqual(new Uint8Array([1, 2, 3]));
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(cache.getCachedAudio({ ...clip, tone: "surprised" })).toBeUndefined();
   });
 
   it("deduplicates room voice clips by text key and expires stale clips", () => {

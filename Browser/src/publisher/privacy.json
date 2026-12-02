@@ -14,7 +14,7 @@
     ],
     [
       "Voice chat and AI players",
-      "Voice chat is optional. Joining voice sends live microphone audio to other people who join voice at the same table through an encrypted peer-to-peer connection. Your browser may share network addresses to establish that connection. Leaving voice stops your microphone. If you turn on Call bots by name, your browser's speech service may process your audio. Questions addressed to an AI, together with recent questions and replies, are processed as text by Cloudflare Workers AI. These questions and replies are shared with seated players. The game does not record the audio or save the conversation in the room's game history."
+      "Turning on your microphone sends live audio to other players in the room's voice channel through an encrypted peer-to-peer connection. Your browser may share network addresses to establish that connection. Leaving the table stops your microphone. If AI players are at the table, your browser's speech service may process your audio. When that service is unavailable, short clips may go to Cloudflare Workers AI for transcription. Questions addressed to an AI and recent dialogue are processed as text by Cloudflare Workers AI. The game uses short-lived memory to send spoken bot replies and keeps voice clips and dialogue out of saved game history."
     ],
     [
       "Hosting and connection data",

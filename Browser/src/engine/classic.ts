@@ -109,7 +109,7 @@ class Table {
         "civic", { civic: "policy", playerId: id });
     }
   }
-  pay(id: string, target: string, amount: number, reason: string, kind?: "rent" | "city") {
+  pay(id: string, target: string, amount: number, reason: string, kind?: "rent" | "city", rentPropertyId?: number) {
     if (!amount) return;
     const p = this.player(id), paid = Math.min(Math.max(0, p.cash), amount);
     p.cash = cents(p.cash - amount);
@@ -118,7 +118,10 @@ class Table {
       playerId: id, creditorId: target, reason, amount: cents(amount - paid),
       ...(kind === "city" ? { city: true } : kind === "rent" && this.s.mayor ? { rent: true } : {})
     });
-    this.event(`${p.name} ${paid < amount ? "owes" : "paid"} ${money(amount)} ${reason}.`, "money", { playerId: id, recipientId: target, amount });
+    this.event(`${p.name} ${paid < amount ? "owes" : "paid"} ${money(amount)} ${reason}.`, "money", {
+      playerId: id, recipientId: target, amount,
+      ...(kind === "rent" && paid > 0 && rentPropertyId !== undefined ? { rentPaid: paid, position: rentPropertyId } : {})
+    });
   }
   active(id: string, phase: GameState["phase"]) { requireRule(this.s.activePlayerId === id && this.s.phase === phase, "That decision is not available on your turn."); return this.player(id); }
   manage(id: string) { requireRule(canClassicManage(this.s, id), "Finish the outstanding decision before managing property."); return this.player(id); }
@@ -134,7 +137,7 @@ class Table {
     }
     amount = cents(amount - relief);
     if (this.s.rulesEdition !== "hasbro-2025") {
-      this.pay(payerId, ownerId, amount, "rent for " + tile.name, "rent");
+      this.pay(payerId, ownerId, amount, "rent for " + tile.name, "rent", propertyId);
       return;
     }
     this.s.rentClaim = { id: this.s.nextEventId, payerId, ownerId, propertyId, amount };
@@ -656,7 +659,7 @@ class Table {
       case "GANGSTER_WARRANT":
       case "GANGSTER_ARREST": this.gangster(action); break;
       case "ROLL": { if(this.s.phase === 'awaitingRoll') this.s.rentClaim=undefined; this.roll(action.playerId,action.dice); break; }
-      case "CLAIM_RENT": { const claim=this.s.rentClaim; requireRule(this.s.rulesEdition === 'hasbro-2025' && claim && claim.id === action.claimId && claim.ownerId === action.playerId, 'No current rent claim belongs to you.'); this.player(action.playerId); this.s.rentClaim=undefined; this.pay(claim.payerId,claim.ownerId,claim.amount,"rent for " + BOARD[claim.propertyId]!.name,"rent"); break; }
+      case "CLAIM_RENT": { const claim=this.s.rentClaim; requireRule(this.s.rulesEdition === 'hasbro-2025' && claim && claim.id === action.claimId && claim.ownerId === action.playerId, 'No current rent claim belongs to you.'); this.player(action.playerId); this.s.rentClaim=undefined; this.pay(claim.payerId,claim.ownerId,claim.amount,"rent for " + BOARD[claim.propertyId]!.name,"rent",claim.propertyId); break; }
       case "CITY_EXPRESS": {
         const p = this.active(action.playerId, "awaitingRoll"), ride = trainOffer(this.s, p.id);
         requireRule(ride, "An Express ride is not available before this roll.");

@@ -29,6 +29,8 @@ describe("addressing a bot in a shared voice room", () => {
     expect(addressedBot("Tara got lucky and that was not fair", bots)).toBeUndefined();
     expect(addressedBot("मीरा के पास दो जगह हैं", bots)).toBeUndefined();
     expect(addressedBot("Mira ke paas do properties hai", bots)).toBeUndefined();
+    expect(addressedBot("I just said hello Tera yesterday", bots)).toBeUndefined();
+    expect(addressedBot("Hello tera paisa kahaan hai", bots)).toBeUndefined();
     expect(addressedBot("Kabir, wanna trade?", bots)).toBeUndefined();
     expect(addressedBot("Taran, I have a deal for you", bots)).toBeUndefined();
   });
@@ -51,6 +53,7 @@ describe("addressing a bot in a shared voice room", () => {
     expect(resolveVoiceTarget("Hey Rahul, what is your offer?", bots, activeTara, humans, now)).toBeUndefined();
     // Unrelated room side-chatter stays silent!
     expect(resolveVoiceTarget("Pass me the charger please", bots, activeTara, humans, now)).toBeUndefined();
+    expect(resolveVoiceTarget("I sent you the video yesterday", bots, activeTara, humans, now)).toBeUndefined();
     expect(resolveVoiceTarget("Whose turn is it anyway", bots, activeTara, humans, now)).toBeUndefined();
     // Expired exchange window no longer hijacks speech!
     expect(resolveVoiceTarget("Come on, 250 is my final offer", bots, { botId: "ai-3", updatedAt: now - FOLLOW_UP_WINDOW_MS - 1 }, humans, now))
@@ -72,5 +75,7 @@ describe("addressing a bot in a shared voice room", () => {
     expect(isLikelyBotEcho("give me connaught place or raise it to three fifty", recent)).toBe(true);
     expect(isLikelyBotEcho("not a chance give me connaught place", recent)).toBe(true);
     expect(isLikelyBotEcho("Come on, 250 is my final offer", recent)).toBe(false);
+    expect(isLikelyBotEcho("deal", ["That is an ideal outcome"])).toBe(false);
+    expect(isLikelyBotEcho("कम नहीं करूँगी", ["मैं कीमत कम नहीं करूँगी।"])).toBe(true);
   });
 });

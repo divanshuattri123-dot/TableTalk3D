@@ -1,6 +1,7 @@
 import { colorGroupTiles, getBoard, isPurchasableTile, isStreetTile } from "../src/engine/board";
 import { botCharacter } from "../src/engine/botCharacters";
 import { mentionedDeeds } from "./botDeeds";
+import { factualBotReply } from "./botFacts";
 import type { TableStorySnapshot } from "./tableStory";
 import type { GameState, Player } from "../src/engine/types";
 import {
@@ -45,51 +46,61 @@ function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
   return Boolean(value && typeof value === "object" && "getReader" in value && typeof (value as ReadableStream).getReader === "function");
 }
 
+const MODEL_TIMEOUT_MS = 8_000;
+
+function withVoiceDeadline<T>(work: Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(MODEL_TIMEOUT_MS);
+  let onTimeout = () => {};
+  const deadline = new Promise<never>((_, reject) => {
+    onTimeout = () => reject(new Error("The voice model timed out."));
+    signal.addEventListener("abort", onTimeout, { once: true });
+  });
+  return Promise.race([work, deadline]).finally(() => signal.removeEventListener("abort", onTimeout));
+}
+
 async function readStreamedReply(stream: ReadableStream<Uint8Array>): Promise<{ text: string; cutOff: boolean }> {
   const reader = stream.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  let raw = "";
-  let stoppedEarly = false;
-  let cutOff = false;
+  const decoder = new TextDecoder();
+  let rest = "", raw = "";
+  let cutOff = false, stoppedEarly = false;
+  function addLine(line: string) {
+    const text = line.trim();
+    if (!text.startsWith("data:")) return;
+    const payload = text.slice(5).trim();
+    if (payload === "[DONE]") return;
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+        response?: string;
+      };
+      const choice = parsed.choices?.[0];
+      if (choice?.finish_reason === "length") cutOff = true;
+      raw += choice?.delta?.content ?? parsed.response ?? "";
+      const noTag = raw.replace(/^\[[a-z]+\]\s*/i, "");
+      if (noTag.length >= 32 && /[.!?।॥]["'”’)]*\s*$/u.test(noTag)) stoppedEarly = true;
+    } catch {
+      // Workers AI can include keepalive lines that aren't model output.
+    }
+  }
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
+    while (!stoppedEarly) {
+      const { done, value } = await withVoiceDeadline(reader.read());
+      rest += decoder.decode(value, { stream: !done });
+      const lines = rest.split("\n");
+      rest = lines.pop() ?? "";
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).trim();
-        if (payload === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
-            response?: string;
-          };
-          const choice = parsed.choices?.[0];
-          const delta = choice?.delta?.content ?? parsed.response ?? "";
-          if (choice?.finish_reason === "length") cutOff = true;
-          if (delta) {
-            raw += delta;
-            const noTag = raw.replace(/^\[[a-z]+\]\s*/i, "");
-            // Stop immediately once we have a punchy complete spoken thought (>= 32 chars ending in punctuation) to cut tail latency.
-            if (noTag.length >= 32 && /[.!?।॥]["'”’)]*\s*$/u.test(noTag)) {
-              stoppedEarly = true;
-              await reader.cancel().catch(() => undefined);
-              break;
-            }
-          }
-        } catch {
-          // Ignore partial SSE JSON chunks.
-        }
+        addLine(line);
+        if (stoppedEarly) break;
       }
-      if (stoppedEarly) break;
+      if (done) {
+        if (!stoppedEarly && rest) addLine(rest);
+        break;
+      }
     }
   } finally {
-    try { reader.releaseLock(); } catch { /* Already released. */ }
+    // Cancellation must not delay a complete reply while the upstream generation winds down.
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
   return { text: cleanText(raw, BOT_REPLY_LIMIT), cutOff: cutOff && !stoppedEarly };
 }
@@ -236,19 +247,8 @@ export async function generateBotReply(
     return { reply: language === "hi-IN" ? pick.hi : pick.en, tone: pick.tone };
   }
 
-  const asksOnlyPrice = /\b(?:price|cost)\b|कीमत|क़ीमत|दाम|प्राइस/u.test(request.text.toLowerCase())
-    && /\b(?:what(?:'s| is)?|how much)\b|कितन[ाेी]|क्या\s+(?:कीमत|क़ीमत|दाम|प्राइस)|(?:कीमत|क़ीमत|दाम|प्राइस)\s+क्या/u.test(request.text.toLowerCase())
-    && !/\b(?:worth|fair|good|bad|rent|trade|offer|bid|auction|sell|counter|final|drop|buy|should)\b|सही|अच्छ[ाेी]|महँग[ाेी]|सस्त[ाेी]|लेन[ाेी]|चाहिए|किराया|बोली|सौदा|नीलामी|बेच|ऑफ़र|फाइनल|आखिरी|कम/u.test(request.text.toLowerCase());
-  if (asksOnlyPrice) {
-    const board = getBoard(state.boardSize, state.city);
-    const current = mentionedDeeds(board, request.text);
-    const candidates = current.length ? current : mentionedDeeds(board, request.history.at(-1)?.question ?? "");
-    if (candidates.length === 1) {
-      const deed = candidates[0]!;
-      const price = new Intl.NumberFormat("en-IN").format(deed.price);
-      return { reply: language === "hi-IN" ? `उसकी कीमत ${price} रुपये है।` : `${deed.name} is listed at ${price} rupees.`, tone: "calm" };
-    }
-  }
+  const factual = factualBotReply(state, request.text, language, request.history.at(-1)?.question);
+  if (factual !== undefined) return { reply: factual, tone: "calm" };
 
   const languageInstruction = language === "hi-IN"
     ? "Reply in natural friend-group Hindi/Hinglish written in Devanagari (write common words like डील, ऑफ़र, रेंट, बजट, ब्रो in Devanagari; casual तुम). Use witty puns on बोली, दाम, चाल, किस्मत or dry dark humour about fictional game-money stakes."
@@ -266,10 +266,10 @@ export async function generateBotReply(
         : character.banterStyle;
 
   const instructions = [
-    `Your name is ${character.name}, a real-sounding friend playing TableTalk3D (NOT an AI). Reply in ONE tight punchy spoken sentence (max 18 words). ${instinctGuide}`,
-    "Track offers & speakers closely: call out offer drops (e.g. ₹350→₹250) with one board reason, or concede if fair. Keep all roasting & dry dark humour strictly about fictional game stakes (all-ages, never repeat a joke).",
+    `Your name is ${character.name}, an AI character who speaks like a friend at the TableTalk3D table. Reply in ONE tight punchy spoken sentence (max 18 words). ${instinctGuide}`,
+    "Track offers & speakers closely. Only call a price an offer or an offer drop if this speaker actually proposed it in this deal. A printed price or rent is a fact, never an offer. If you do not own the deed, you can discuss a hypothetical price but cannot sell it. Keep all roasting & dry dark humour strictly about fictional game stakes (all-ages, never repeat a joke).",
     languageInstruction,
-    "Start with ONE tag: [calm], [playful], [firm], [deadpan], [excited], [relieved], [frustrated], [pleased], [disappointed], or [surprised]. Spoken words only after the tag. Use confirmed facts & ₹; never claim chat moved a piece.",
+    "Start with ONE tag: [calm], [playful], [firm], [deadpan], [excited], [relieved], [frustrated], [pleased], [disappointed], or [surprised]. Spoken words only after the tag. Use confirmed facts & ₹. When a missing fact would change your answer, ask or say what you know. Spoken offers are discussion and never move money or pieces.",
     "Table: " + JSON.stringify(tableContext(state, bot, request, language, story))
   ].join("\n");
 
@@ -285,13 +285,13 @@ export async function generateBotReply(
   }
   messages.push({ role: "user", content: request.text });
 
-  const result = await ai.run(BOT_MODEL, {
+  const result = await withVoiceDeadline(ai.run(BOT_MODEL, {
     messages,
     max_tokens: language === "hi-IN" ? 95 : REPLY_TOKENS,
     temperature: 0.78,
     stream: true,
     chat_template_kwargs: { enable_thinking: false }
-  });
+  }));
   let text = "";
   let cutOff = false;
   if (isReadableStream(result)) {

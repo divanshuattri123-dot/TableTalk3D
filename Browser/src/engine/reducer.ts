@@ -347,7 +347,10 @@ const makePayment = (
   next = addEvent(
     next,
     `${playerName(next, fromPlayerId)} paid ${formatRupees(amount)} ${reason}.`,
-    "money", { playerId: fromPlayerId, amount, recipientId: target }
+    "money", {
+      playerId: fromPlayerId, amount, recipientId: target,
+      ...(kind === "rent" && paid > 0 ? { rentPaid: paid, position: playerById(state, fromPlayerId)?.position } : {})
+    }
   );
   return bankruptPlayer(next, fromPlayerId, target);
 };
