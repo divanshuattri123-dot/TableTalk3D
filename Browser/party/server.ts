@@ -1,6 +1,7 @@
 import { Server, routePartykitRequest } from "partyserver";
 import type { Connection, ConnectionContext } from "partyserver";
-import type { ClientMessage, ServerMessage } from "../src/network/protocol";
+import type { BotChatRequest, ClientMessage, ServerMessage } from "../src/network/protocol";
+import { generateBotReply, readBotChat } from "./botChat";
 import { SavedRoom } from "./roomStore";
 import {serveUnityChunks} from './chunkedAssets';
 import {hasBotDecision,chooseBotAction,botThinkDelay} from './botRunner';
@@ -24,6 +25,7 @@ const asClientMessage = (raw: string): ClientMessage | undefined => {
   try {
     const parsed = JSON.parse(raw) as Partial<ClientMessage>;
     if (parsed.type === "sync") return { type: "sync" };
+    if (parsed.type === "bot_chat") return readBotChat(parsed);
     if (parsed.type !== "action" || !parsed.action || typeof parsed.action !== "object") {
       return undefined;
     }
@@ -33,11 +35,12 @@ const asClientMessage = (raw: string): ClientMessage | undefined => {
   }
 };
 
-interface Env { Main: DurableObjectNamespace<GameRoom>; ASSETS: Fetcher }
+interface Env { Main: DurableObjectNamespace<GameRoom>; ASSETS: Fetcher; AI?: Ai }
 
 export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
   private room!: SavedRoom;
+  private botReplyPending = false;
 
   async onStart() {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -98,6 +101,10 @@ export class GameRoom extends Server<Env> {
     }
 
     if (incoming.type === "sync") { this.sendState(sender, this.room.state); return; }
+    if (incoming.type === "bot_chat") {
+      await this.replyToBotChat(sender, incoming);
+      return;
+    }
     try {
       const previous=this.room.state;
       const action = incoming.action;
@@ -115,9 +122,36 @@ export class GameRoom extends Server<Env> {
     }
   }
 
+  private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
+    const fail = (message: string) => {
+      if (sender.readyState === 1) this.send(sender, { type: "bot_chat_error", requestId: request.requestId, message });
+    };
+    const state = this.room.state, ai = this.env.AI;
+    const player = state.players.find(p => p.id === sender.state?.seat && !p.bot);
+    const bot = state.players.find(p => p.id === request.botId && p.bot && !p.bankrupt);
+    if (!player || !bot) { fail("Choose an AI player at your table."); return; }
+    if (!ai) { fail("AI conversation is unavailable right now."); return; }
+    if (this.botReplyPending) { fail("An AI player is answering. Try again in a moment."); return; }
+
+    this.botReplyPending = true;
+    try {
+      // Inference stays outside the saved move queue and the deterministic rules engine.
+      const reply = await generateBotReply(ai, state, bot, request);
+      const entry = { requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply };
+      const seats = new Set(this.room.state.players.filter(p => !p.bot).map(p => p.id));
+      for (const link of this.getConnections<SeatConnection>()) {
+        if (link.readyState === 1 && link.state?.seat && seats.has(link.state.seat)) this.send(link, { type: "bot_chat_reply", entry });
+      }
+    } catch {
+      fail("The AI player couldn't answer right now. The game is still available.");
+    } finally {
+      this.botReplyPending = false;
+    }
+  }
+
   private publishState(state: GameState, senderId?: string, ackId?: string, privatePrevious?: GameState, privateActor?: string) {
     if (!state.mayor) {
-      this.broadcast(JSON.stringify({ type: "state", state, ackId } satisfies ServerMessage));
+      this.broadcast(JSON.stringify({ type: "state", state, ackId, botChat: this.env.AI ? true : undefined } satisfies ServerMessage));
       return;
     }
     for (const link of this.getConnections<SeatConnection>()) {
@@ -126,12 +160,12 @@ export class GameRoom extends Server<Env> {
       const view = projectCityState(state, seat);
       if (link.id !== senderId && privatePrevious &&
           JSON.stringify({ ...view, nextEventId: 0 }) === JSON.stringify({ ...projectCityState(privatePrevious, seat), nextEventId: 0 })) continue;
-      this.send(link, { type: "state", state: view, ackId: link.id === senderId ? ackId : undefined });
+      this.send(link, { type: "state", state: view, ackId: link.id === senderId ? ackId : undefined, botChat: this.env.AI ? true : undefined });
     }
   }
 
   private sendState(connection: Connection<SeatConnection>, state: GameState, ackId?: string) {
-    this.send(connection, { type: "state", state: projectCityState(state, connection.state?.seat), ackId });
+    this.send(connection, { type: "state", state: projectCityState(state, connection.state?.seat), ackId, botChat: this.env.AI ? true : undefined });
   }
 
   private send(connection: Connection, message: ServerMessage) {

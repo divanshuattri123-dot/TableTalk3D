@@ -1,5 +1,5 @@
 import type { GameAction, GameState, PlayerInput } from "../engine/types";
-import type { ConnectionState, ServerMessage } from "./protocol";
+import type { BotChatEntry, BotChatRequest, ConnectionState, ServerMessage } from "./protocol";
 
 interface Socket {
   readyState: number;
@@ -10,10 +10,14 @@ interface Callbacks {
   state(state: GameState): void;
   status(status: ConnectionState): void;
   error(message: string | undefined): void;
+  botChatAvailable?(available: boolean): void;
+  botChatReply?(entry: BotChatEntry): void;
+  botChatError?(requestId: string, message: string): void;
 }
 
 export class RoomConnection {
   private ready = false;
+  private canChat = false;
   private offline = false;
   private snapshotRequestedAt?: number;
   private lastHeard: number;
@@ -41,7 +45,11 @@ export class RoomConnection {
       else if (message.id) this.pending.delete(message.id);
       return;
     }
+    if (message.type === "bot_chat_reply") { this.callbacks.botChatReply?.(message.entry); return; }
+    if (message.type === "bot_chat_error") { this.callbacks.botChatError?.(message.requestId, message.message); return; }
     if (message.type !== "state") return;
+    this.canChat = message.botChat === true;
+    this.callbacks.botChatAvailable?.(this.canChat);
     this.snapshotRequestedAt=undefined;
     if (message.ackId) this.pending.delete(message.ackId);
     const key=JSON.stringify(message.state);
@@ -66,6 +74,12 @@ export class RoomConnection {
     this.flush();
     return true;
   }
+  sendBotChat(request: BotChatRequest) {
+    if (!this.canChat || !this.ready || this.socket.readyState !== 1) return false;
+    this.socket.send(JSON.stringify(request));
+    return true;
+  }
+
   private flush() {
     if (!this.ready || this.socket.readyState !== 1) return;
     for (const [id, entry] of this.pending) {
