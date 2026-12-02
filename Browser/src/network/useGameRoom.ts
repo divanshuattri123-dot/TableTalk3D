@@ -21,6 +21,8 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
   const [botChatPending, setBotChatPending] = useState(false);
   const [botChatError, setBotChatError] = useState<string>();
   const entriesRef = useRef<BotChatEntry[]>([]);
+  const gameRef = useRef<GameState | undefined>(undefined);
+  gameRef.current = game;
   const requestRef = useRef<{ id: string; timer: number } | undefined>(undefined);
   const chatSequence = useRef(0);
 
@@ -98,8 +100,25 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
     const text = [...question.trim()].slice(0, BOT_QUESTION_LIMIT).join("");
     if (!text || requestRef.current) return false;
     const requestId = globalThis.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${++chatSequence.current}`;
-    const history = entriesRef.current.filter(entry => entry.botId === botId && entry.question).slice(-BOT_CHAT_CONTEXT_TURNS)
-      .map(({ question, reply, playerId }) => ({ question, reply, speaker: playerId === localPlayerId ? "you" as const : "another" as const }));
+    const players = gameRef.current?.players ?? [];
+    const seatLabelFor = (playerId: string) => {
+      const idx = players.findIndex(player => player.id === playerId && !player.bot);
+      return idx >= 0 ? `Player ${idx + 1}` : undefined;
+    };
+    const history = entriesRef.current
+      .filter(entry => entry.botId === botId && (entry.question || entry.eventKind === "trade" || entry.eventKind === "auction"))
+      .slice(-BOT_CHAT_CONTEXT_TURNS)
+      .map(({ question: q, reply, playerId }) => {
+        if (!q) return { question: "", reply, speaker: "you" as const };
+        const isSelf = playerId === localPlayerId;
+        const speakerLabel = isSelf ? undefined : seatLabelFor(playerId);
+        return {
+          question: q,
+          reply,
+          speaker: isSelf ? "you" as const : "another" as const,
+          ...(speakerLabel ? { speakerLabel } : {}),
+        };
+      });
     if (!linkRef.current?.sendBotChat({ type: "bot_chat", requestId, botId, text, history, language })) {
       setBotChatError("The AI conversation will be available when the table reconnects.");
       return false;

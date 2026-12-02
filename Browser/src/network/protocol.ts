@@ -1,6 +1,11 @@
 import type { GameAction, GameState } from "../engine/types";
 
-export interface BotChatTurn { question: string; reply: string; speaker?: "you" | "another" }
+export interface BotChatTurn {
+  question: string;
+  reply: string;
+  speaker?: "you" | "another";
+  speakerLabel?: string;
+}
 export type BotChatTone = "calm" | "playful" | "firm" | "pleased" | "disappointed" | "surprised";
 export function botChatTone(value: string | undefined): BotChatTone | undefined {
   switch (value) {
@@ -14,15 +19,36 @@ export function botChatLanguage(value: unknown): BotChatLanguage | undefined {
 export function hindiText(text: string) {
   return /\p{Script=Devanagari}/u.test(text);
 }
+
+const ROMAN_HINDI_CUES = /\b(?:kyun|kyu|kyon|itni|itna|itne|boli|daam|chaal|kismat|sauda|sasta|mehnga|nahi|nahin|haan|arre|arey|yaar|bhai|kitne|kitna|batao|karo|karogi|karoge|mat|khao|dekho|chalo|maan|jao|aakhri|rupaiye|rupaye|becho|khareed|kharid|lagao|laga|rahe|rahi|ho|hai|kya|tum|aap|mera|meri|tera|teri|thoda|zyada|jyada|kam|pakka|sahi|mazak|mazaak|khel|paise)\b/gi;
+
+export function hinglishHindiCue(text: string): boolean {
+  if (hindiText(text)) return true;
+  const matches = text.match(ROMAN_HINDI_CUES);
+  return (matches?.length ?? 0) >= 2;
+}
+
 export interface BotChatEntry extends BotChatTurn {
-  requestId: string; botId: string; playerId: string; language?: BotChatLanguage; tone?: BotChatTone; commentHi?: string;
+  requestId: string;
+  botId: string;
+  playerId: string;
+  language?: BotChatLanguage;
+  tone?: BotChatTone;
+  commentHi?: string;
+  targetPlayerId?: string;
+  eventKind?: "trade" | "auction" | "jail" | "roll" | "rent" | "win";
 }
 export const BOT_QUESTION_LIMIT = 320;
 export const BOT_REPLY_LIMIT = 560;
-export const BOT_CHAT_CONTEXT_TURNS = 3;
+export const BOT_CHAT_CONTEXT_TURNS = 6;
 
 export type BotChatRequest = {
-  type: "bot_chat"; requestId: string; botId: string; text: string; history: BotChatTurn[]; language?: BotChatLanguage;
+  type: "bot_chat";
+  requestId: string;
+  botId: string;
+  text: string;
+  history: BotChatTurn[];
+  language?: BotChatLanguage;
 };
 
 export type VoicePeer = { id: string; playerId: string; muted: boolean };

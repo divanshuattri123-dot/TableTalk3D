@@ -75,6 +75,7 @@ export class GameRoom extends Server<Env> {
   private room!: SavedRoom;
   private botReplyPending = false;
   private lastGameVoice = 0;
+  private recentBotQuestions = new Map<string, number>();
 
   async onStart() {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -220,6 +221,19 @@ export class GameRoom extends Server<Env> {
     if (!player || !bot) { fail("Choose an AI player at your table."); return; }
     if (!ai) { fail("AI conversation is unavailable right now."); return; }
     if (this.botReplyPending) { fail("An AI player is answering. Try again in a moment."); return; }
+
+    // Deduplicate identical prompts within 4.5s (e.g. if two microphones in the same room pick up the same line).
+    const now = Date.now();
+    const dedupKey = `${bot.id}:${request.text.trim().toLowerCase().replace(/\s+/g, " ")}`;
+    for (const [key, at] of this.recentBotQuestions) {
+      if (now - at > 6_000) this.recentBotQuestions.delete(key);
+    }
+    const previousAt = this.recentBotQuestions.get(dedupKey);
+    if (previousAt && now - previousAt < 4_500) {
+      fail("Already answered.");
+      return;
+    }
+    this.recentBotQuestions.set(dedupKey, now);
 
     this.botReplyPending = true;
     try {

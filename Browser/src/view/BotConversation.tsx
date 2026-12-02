@@ -1,214 +1,467 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { botCharacter } from "../engine/botCharacters";
 import type { Player } from "../engine/types";
 import type { useRoomVoice } from "../network/useRoomVoice";
-import { BOT_QUESTION_LIMIT, botChatLanguage, hindiText } from "../network/protocol";
+import { hindiText, hinglishHindiCue } from "../network/protocol";
 import type { BotChatEntry, BotChatLanguage } from "../network/protocol";
 import { createBotUtterance } from "./botVoice";
-import { addressedBot } from "./voiceAddress";
+import { isLikelyBotEcho, resolveVoiceTarget } from "./voiceAddress";
+import type { ActiveVoiceExchange } from "./voiceAddress";
 import { useBotCalls } from "./useBotCalls";
 import "./botConversation.css";
 
-interface BotConversationProps {
-  open: boolean;
-  players: Player[];
+interface VoiceChannelProps {
+  players: readonly Player[];
   localId: string;
   connected: boolean;
   botsAvailable: boolean;
   voice: ReturnType<typeof useRoomVoice>;
-  entries: BotChatEntry[];
-  error?: string;
+  entries: readonly BotChatEntry[];
   pending: boolean;
-  onClose: () => void;
-  onSend: (botId: string, text: string, language?: BotChatLanguage) => boolean;
+  error?: string;
+  onSend: (botId: string, question: string, language?: BotChatLanguage) => boolean;
 }
 
-export function BotConversation({ open, players, localId, connected, botsAvailable, voice, entries, error, pending, onClose, onSend }: BotConversationProps) {
-  const [selectedBot, setSelectedBot] = useState("");
-  const [draft, setDraft] = useState("");
-  const [language, setLanguage] = useState<BotChatLanguage>();
-  const [callBots, setCallBots] = useState(false);
-  const [readReplies, setReadReplies] = useState(true);
-  const [unreadReply, setUnreadReply] = useState<BotChatEntry>();
-  const [audioError, setAudioError] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const log = useRef<HTMLDivElement>(null);
-  const seen = useRef(new Set(entries.map(entry => entry.requestId)));
-  const lastQuestion = useRef("");
-  const speaking = useRef<SpeechSynthesisUtterance | undefined>(undefined);
-  const quietUntil = useRef(0);
-  const titleId = useId();
-  const bots = botsAvailable ? players.filter(player => player.bot && !player.bankrupt) : [];
-  const bot = bots.find(player => player.id === selectedBot) ?? bots[0];
-  const canRead = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
-  const inVoice = voice.status === "joined";
-  const locale = language ?? navigator.language ?? "en-IN";
-  const hindi = locale.toLowerCase().startsWith("hi");
-  const { canRecognize, voiceError } = useBotCalls(voice.track, inVoice && !voice.muted && callBots && !!bot, locale, words => {
-    if (pending || speaking.current || performance.now() < quietUntil.current) return;
-    const target = addressedBot(words, bots);
-    if (target) onSend(target, words, language);
-  });
+interface QueuedSpeech {
+  id: string;
+  botId: string;
+  text: string;
+  language: BotChatLanguage;
+  tone: BotChatEntry["tone"];
+  priority: boolean;
+}
 
-  useEffect(() => {
-    const node = dialog.current;
-    if (open && !node?.open) node?.showModal();
-    if (!open && node?.open) node.close();
-  }, [open]);
+const POST_SPEECH_COOLDOWN_MS = 850;
+const REMOTE_SPEECH_DEFER_MS = 1_800;
+const ECHO_MEMORY_MS = 12_000;
+const DUPLICATE_UTTERANCE_MS = 4_500;
+const NOTICE_AUTOHIDE_MS = 5_500;
 
-  useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [entries, open]);
+function defaultRecognitionLocale(): BotChatLanguage {
+  return navigator.language.toLowerCase().startsWith("hi") ? "hi-IN" : "en-IN";
+}
 
-  useEffect(() => {
-    if (open && canRead) window.speechSynthesis.getVoices();
-  }, [open, canRead]);
+function SpeakerIcon({ muted }: { muted: boolean }) {
+  return (
+    <svg className="voice-hud-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path
+        d="M4.5 9.2h3.1l4.3-3.6c.5-.4 1.3-.1 1.3.6v11.6c0 .7-.8 1-1.3.6l-4.3-3.6H4.5c-.8 0-1.5-.7-1.5-1.5v-2.6c0-.8.7-1.5 1.5-1.5Z"
+        fill="currentColor"
+      />
+      {!muted && (
+        <>
+          <path
+            d="M16.1 8.8a4.7 4.7 0 0 1 0 6.4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M18.6 6.1a8.5 8.5 0 0 1 0 11.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            opacity="0.82"
+          />
+        </>
+      )}
+      {muted && (
+        <>
+          <line x1="4.2" y1="4.2" x2="19.8" y2="19.8" className="voice-slash-knockout" strokeWidth="4.2" strokeLinecap="round" />
+          <line x1="4.2" y1="4.2" x2="19.8" y2="19.8" className="voice-slash-stroke" strokeWidth="2.2" strokeLinecap="round" />
+        </>
+      )}
+    </svg>
+  );
+}
 
+function MicIcon({ muted }: { muted: boolean }) {
+  return (
+    <svg className="voice-hud-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <rect x="8.8" y="3.2" width="6.4" height="10.4" rx="3.2" fill="currentColor" />
+      <path
+        d="M6 10.8a6 6 0 0 0 12 0"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 16.8v3.5M9 20.3h6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      {muted && (
+        <>
+          <line x1="4.2" y1="4.2" x2="19.8" y2="19.8" className="voice-slash-knockout" strokeWidth="4.2" strokeLinecap="round" />
+          <line x1="4.2" y1="4.2" x2="19.8" y2="19.8" className="voice-slash-stroke" strokeWidth="2.2" strokeLinecap="round" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function VoiceChannel({
+  players,
+  localId,
+  connected,
+  botsAvailable,
+  voice,
+  entries,
+  pending,
+  error,
+  onSend,
+}: VoiceChannelProps) {
+  const bots = useMemo(() => players.filter(player => player.bot && !player.bankrupt), [players]);
+  const humanNames = useMemo(
+    () => players.filter(player => !player.bot && player.id !== localId).map(player => player.name),
+    [players, localId]
+  );
+
+  const [botSpeaking, setBotSpeaking] = useState(false);
+  const [userSpeaking, setUserSpeaking] = useState(false);
+  const [recognitionCooldown, setRecognitionCooldown] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const [transientNotice, setTransientNotice] = useState<string>();
+  const [preferredLanguage, setPreferredLanguage] = useState<BotChatLanguage>(defaultRecognitionLocale);
+
+  const activeExchangeRef = useRef<ActiveVoiceExchange | undefined>(undefined);
+  const speechQueueRef = useRef<QueuedSpeech[]>([]);
+  const speakingRef = useRef(false);
+  const userSpeakingRef = useRef(false);
+  const remoteSpeakingRef = useRef(voice.remoteSpeaking);
+  const speakerOnRef = useRef(voice.speakerOn);
+  const seenEntriesRef = useRef(new Set<string>(entries.map(entry => entry.requestId)));
+  const recentBotSpeechRef = useRef<Array<{ text: string; at: number }>>([]);
+  const lastSpokenRequestRef = useRef<{ key: string; at: number } | undefined>(undefined);
+  const deferTimerRef = useRef<number | undefined>(undefined);
+  const safetyTimerRef = useRef<number | undefined>(undefined);
+  const cooldownTimerRef = useRef<number | undefined>(undefined);
+  const noticeTimerRef = useRef<number | undefined>(undefined);
+
+  remoteSpeakingRef.current = voice.remoteSpeaking;
+  speakerOnRef.current = voice.speakerOn;
+  userSpeakingRef.current = userSpeaking;
+
+  const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+  // Warm up browser voices early so Chrome/Edge online neural voices are ready before the first bot line.
   useEffect(() => {
-    if (error && lastQuestion.current) {
-      const question = lastQuestion.current;
-      setDraft(current => current || question);
-      lastQuestion.current = "";
-    } else if (!pending) {
-      lastQuestion.current = "";
+    if (!canSpeak) return;
+    window.speechSynthesis.getVoices();
+    const warm = () => { window.speechSynthesis.getVoices(); };
+    window.speechSynthesis.addEventListener?.("voiceschanged", warm);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", warm);
+    };
+  }, [canSpeak]);
+
+  const showNotice = useCallback((message: string | undefined) => {
+    window.clearTimeout(noticeTimerRef.current);
+    setTransientNotice(message);
+    if (message) {
+      noticeTimerRef.current = window.setTimeout(() => setTransientNotice(undefined), NOTICE_AUTOHIDE_MS);
     }
-  }, [error, pending]);
+  }, []);
 
   useEffect(() => {
-    for (const entry of entries) {
-      if (seen.current.has(entry.requestId)) continue;
-      seen.current.add(entry.requestId);
-      if (canRead && readReplies && inVoice) speakReply(entry);
+    if (voice.error) showNotice(voice.error);
+  }, [showNotice, voice.error]);
+
+  const stopBotSpeech = useCallback(() => {
+    window.clearTimeout(deferTimerRef.current);
+    window.clearTimeout(safetyTimerRef.current);
+    window.clearTimeout(cooldownTimerRef.current);
+    speechQueueRef.current = [];
+    speakingRef.current = false;
+    setBotSpeaking(false);
+    setRecognitionCooldown(false);
+    if (canSpeak) {
+      try { window.speechSynthesis.cancel(); } catch { /* Ignore synth cancel errors. */ }
     }
-  }, [canRead, entries, inVoice, readReplies]);
+  }, [canSpeak]);
 
-  useEffect(() => {
-    if (!inVoice) stopPlayback();
-    return stopPlayback;
-  }, [inVoice]);
+  const flushSpeechQueue = useCallback((waitedMs = 0) => {
+    if (!canSpeak || !speakerOnRef.current || speakingRef.current) return;
+    const next = speechQueueRef.current[0];
+    if (!next) return;
 
-  function stopPlayback() {
-    if (speaking.current) {
-      speaking.current = undefined;
-      window.speechSynthesis.cancel();
-      quietUntil.current = performance.now() + 400;
-    }
-  }
-
-  function speakReply(entry: BotChatEntry) {
-    const replyLang = entry.commentHi && hindi ? "hi-IN" : entry.language;
-    const reply = replyLang === "hi-IN" && entry.commentHi ? entry.commentHi : entry.reply;
-    const utterance = createBotUtterance(reply, entry.botId, replyLang, entry.tone);
-    if (utterance.lang.toLowerCase().startsWith("hi") && !utterance.voice && window.speechSynthesis.getVoices().length) {
-      setAudioError("This device has no Hindi speech voice. The Hindi reply is in the chat.");
+    // Defer briefly if a friend or the local player is actively talking so bots don't interrupt.
+    if ((remoteSpeakingRef.current || userSpeakingRef.current) && waitedMs < REMOTE_SPEECH_DEFER_MS) {
+      window.clearTimeout(deferTimerRef.current);
+      deferTimerRef.current = window.setTimeout(() => flushSpeechQueue(waitedMs + 180), 180);
       return;
     }
-    setAudioError("");
+
+    speechQueueRef.current.shift();
+    speakingRef.current = true;
+    setBotSpeaking(true);
+    setRecognitionCooldown(true);
+    window.clearTimeout(cooldownTimerRef.current);
+
+    const now = Date.now();
+    recentBotSpeechRef.current = [
+      ...recentBotSpeechRef.current.filter(item => now - item.at < ECHO_MEMORY_MS),
+      { text: next.text, at: now },
+    ];
+
     const finish = () => {
-      if (speaking.current !== utterance) return;
-      speaking.current = undefined;
-      quietUntil.current = performance.now() + 500;
-    };
-    utterance.onstart = () => setUnreadReply(undefined);
-    utterance.onend = finish;
-    utterance.onerror = event => {
-      finish();
-      if (event.error === "language-unavailable" || event.error === "voice-unavailable") {
-        setAudioError("This device has no speech voice for this reply. You can read it in the chat.");
-      } else if (event.error !== "interrupted" && event.error !== "canceled") {
-        setUnreadReply(entry);
+      window.clearTimeout(safetyTimerRef.current);
+      if (!speakingRef.current) return;
+      speakingRef.current = false;
+      setBotSpeaking(false);
+      // Record end-of-speech timestamp for echo rejection so long replies stay protected after finishing.
+      const finishedAt = Date.now();
+      recentBotSpeechRef.current = [
+        ...recentBotSpeechRef.current.filter(item => finishedAt - item.at < ECHO_MEMORY_MS && item.text !== next.text),
+        { text: next.text, at: finishedAt },
+      ];
+      // Refresh follow-up window from when the bot finished speaking so players have plenty of time to reply.
+      if (activeExchangeRef.current?.botId === next.botId) {
+        activeExchangeRef.current = { ...activeExchangeRef.current, updatedAt: finishedAt };
+      }
+      if (speechQueueRef.current.length > 0 && speakerOnRef.current) {
+        flushSpeechQueue(0);
+      } else {
+        window.clearTimeout(cooldownTimerRef.current);
+        cooldownTimerRef.current = window.setTimeout(() => setRecognitionCooldown(false), POST_SPEECH_COOLDOWN_MS);
       }
     };
-    speaking.current = utterance;
-    window.speechSynthesis.speak(utterance);
-  }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const question = draft.trim();
-    const target = addressedBot(question, bots) ?? bot?.id;
-    if (!connected || !target || pending || !question) return;
-    if (onSend(target, question, language)) {
-      lastQuestion.current = question;
-      setDraft("");
+    try {
+      const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone);
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      // Guard against browser speechSynthesis stalls where onend fails to fire on online voices.
+      const maxWait = Math.max(7_500, next.text.length * 145);
+      safetyTimerRef.current = window.setTimeout(finish, maxWait);
+      const startSpeak = () => {
+        if (!speakingRef.current || !speakerOnRef.current) return;
+        window.speechSynthesis.speak(utterance);
+      };
+      // Avoid Chromium's cancel()+speak() same-tick bug where cancel() silently aborts the newly queued utterance.
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+        window.setTimeout(startSpeak, 50);
+      } else {
+        startSpeak();
+      }
+    } catch {
+      finish();
     }
-  }
+  }, [canSpeak]);
 
-  const playerName = (id: string, fallback: string) => players.find(player => player.id === id)?.name ?? fallback;
-  const status = voice.status === "joining" ? "Connecting your microphone…" :
-    !connected ? "Reconnecting to the room…" : voice.error ?? voiceError ?? audioError;
-  const latest = entries.at(-1);
+  // Immediately stop bot speech when the speaker toggle is turned off.
+  useEffect(() => {
+    if (!voice.speakerOn) stopBotSpeech();
+  }, [stopBotSpeech, voice.speakerOn]);
 
-  return <dialog ref={dialog} className="bot-conversation" aria-labelledby={titleId} onCancel={event => {
-    event.preventDefault();
-    onClose();
-  }}>
-    <header className="bot-conversation-header">
-      <h2 id={titleId}>Voice Chat</h2>
-      <button type="button" className="bot-conversation-close" aria-label="Close voice chat panel" onClick={onClose}>×</button>
-    </header>
-    <div className="voice-chat-controls">
-      {inVoice ? <>
-        <button type="button" aria-pressed={voice.muted} onClick={() => voice.setMuted(!voice.muted)}>{voice.muted ? "Unmute microphone" : "Mute microphone"}</button>
-        <button type="button" onClick={() => voice.leave()}>Leave voice</button>
-      </> : <button type="button" className="bot-conversation-send" disabled={!connected || voice.status === "joining"} onClick={() => void voice.join()}>
-        Join voice chat
-      </button>}
-      {voice.audioBlocked && <button type="button" onClick={() => voice.enableAudio()}>Enable room audio</button>}
-      {inVoice && <span className="voice-chat-roster" aria-label="People in voice chat">
-        {voice.peers.length ? voice.peers.map(peer => playerName(peer.playerId, "Player") + (peer.muted ? " (muted)" : "")).join(", ") : "Waiting for friends to join voice"}
-      </span>}
-    </div>
-    {bot && <div className="bot-conversation-options">
-      <label className="bot-conversation-select">
-        <span>Language</span>
-        <select value={language ?? ""} onChange={event => { setLanguage(botChatLanguage(event.target.value)); setAudioError(""); }}>
-          <option value="">Automatic</option>
-          <option value="hi-IN" lang="hi">हिन्दी (Hindi)</option>
-          <option value="en-IN">English</option>
-        </select>
-      </label>
-      {canRecognize && <button type="button" aria-pressed={callBots} onClick={() => setCallBots(!callBots)}>Call bots by name</button>}
-      {canRead && <button type="button" className="bot-conversation-read" aria-pressed={readReplies} onClick={() => {
-        if (readReplies) stopPlayback();
-        setReadReplies(!readReplies);
-      }}>Read bot replies aloud</button>}
-      {canRead && (unreadReply || latest) && <button type="button" onClick={() => { stopPlayback(); speakReply((unreadReply ?? latest)!); }}>Play latest reply</button>}
-    </div>}
-    {status && <p className="bot-conversation-status" role="status">{status}</p>}
-    {!inVoice && <p className="bot-conversation-privacy">Join to speak live with friends. Closing this panel keeps voice connected.</p>}
-    {bot && <>
-      <div ref={log} className="bot-conversation-log" role="log" aria-label="Bot conversation" tabIndex={0}>
-        {entries.length === 0 && <p className="bot-conversation-empty">{inVoice && callBots ?
-          `Try “${bot.name.replace(/^AI /, "")}, wanna make a trade?”` : "Turn on Call bots by name to bring an AI player into the conversation, or type a question."}</p>}
-        {entries.map(entry => <article key={entry.requestId} className="bot-conversation-exchange">
-          {entry.question && <div className={`bot-conversation-question${entry.playerId === localId ? " is-local" : ""}`}>
-            <b>{entry.playerId === localId ? "You" : playerName(entry.playerId, "Player")}</b>
-            <p lang={hindiText(entry.question) ? "hi-IN" : undefined}>{entry.question}</p>
-          </div>}
-          <div className="bot-conversation-reply">
-            <b>{playerName(entry.botId, "Bot")}</b>
-            <p lang={entry.commentHi && hindi ? "hi-IN" : entry.language}>{entry.commentHi && hindi ? entry.commentHi : entry.reply}</p>
-          </div>
-        </article>)}
+  // Clean up all timers and active speech when leaving the table.
+  useEffect(() => () => {
+    window.clearTimeout(noticeTimerRef.current);
+    stopBotSpeech();
+  }, [stopBotSpeech]);
+
+  // Process newly arrived bot replies & game reactions.
+  useEffect(() => {
+    const newEntries = entries.filter(entry => !seenEntriesRef.current.has(entry.requestId));
+    if (!newEntries.length) return;
+
+    for (const entry of newEntries) {
+      seenEntriesRef.current.add(entry.requestId);
+      const isDirectReply = Boolean(entry.question);
+      const useHindi = entry.commentHi
+        ? preferredLanguage === "hi-IN"
+        : hindiText(entry.reply) || entry.language === "hi-IN";
+      const spokenText = (useHindi && entry.commentHi ? entry.commentHi : entry.reply).trim();
+      const spokenLang: BotChatLanguage = useHindi ? "hi-IN" : "en-IN";
+
+      // Track active conversational exchange when this player spoke to the bot OR the bot countered/answered their trade.
+      if (entry.playerId === localId || entry.targetPlayerId === localId) {
+        activeExchangeRef.current = {
+          botId: entry.botId,
+          updatedAt: Date.now(),
+          language: spokenLang,
+        };
+      }
+
+      const name = botCharacter(entry.botId).name;
+      setAnnouncement(`${name} says: ${spokenText}`);
+
+      if (!voice.speakerOn || !spokenText) continue;
+
+      // Direct conversation replies jump ahead of stale unplayed board commentary so banter stays snappy.
+      if (isDirectReply) {
+        speechQueueRef.current = speechQueueRef.current.filter(item => item.priority);
+      } else if (speechQueueRef.current.length >= 2) {
+        continue;
+      }
+
+      speechQueueRef.current.push({
+        id: entry.requestId,
+        botId: entry.botId,
+        text: spokenText,
+        language: spokenLang,
+        tone: entry.tone,
+        priority: isDirectReply || entry.eventKind === "trade" || entry.eventKind === "win",
+      });
+    }
+
+    flushSpeechQueue(0);
+  }, [entries, flushSpeechQueue, localId, preferredLanguage, voice.speakerOn]);
+
+  const handleRecognizedWords = useCallback((words: string) => {
+    if (!connected || !botsAvailable || pending || !bots.length) return;
+    const now = Date.now();
+    const recentTexts = recentBotSpeechRef.current
+      .filter(item => now - item.at < ECHO_MEMORY_MS)
+      .map(item => item.text);
+    if (isLikelyBotEcho(words, recentTexts)) return;
+
+    const normalizedKey = words.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+    if (
+      lastSpokenRequestRef.current
+      && lastSpokenRequestRef.current.key === normalizedKey
+      && now - lastSpokenRequestRef.current.at < DUPLICATE_UTTERANCE_MS
+    ) {
+      return;
+    }
+
+    const match = resolveVoiceTarget(words, bots, activeExchangeRef.current, humanNames, now);
+    if (!match) return;
+
+    const wantsHindi = hinglishHindiCue(words)
+      || (match.isFollowUp && activeExchangeRef.current?.language === "hi-IN" && !/^[a-z0-9\s.,!?'"₹-]+$/i.test(words));
+    const replyLang: BotChatLanguage = wantsHindi ? "hi-IN" : "en-IN";
+    setPreferredLanguage(replyLang);
+    lastSpokenRequestRef.current = { key: normalizedKey, at: now };
+
+    if (onSend(match.botId, words, replyLang)) {
+      activeExchangeRef.current = {
+        botId: match.botId,
+        updatedAt: now,
+        language: replyLang,
+      };
+    }
+  }, [bots, botsAvailable, connected, humanNames, onSend, pending]);
+
+  const recognitionEnabled = connected && botsAvailable && voice.micOn && bots.length > 0;
+  const recognitionPaused = botSpeaking || recognitionCooldown;
+
+  const { voiceError } = useBotCalls(
+    voice.track,
+    recognitionEnabled,
+    recognitionPaused,
+    preferredLanguage,
+    handleRecognizedWords,
+    setUserSpeaking,
+  );
+
+  // Only surface unexpected recognition errors if mic is active and not already showing a mic permission error.
+  useEffect(() => {
+    if (voiceError && voice.micOn && !voice.error) showNotice(voiceError);
+  }, [showNotice, voice.error, voice.micOn, voiceError]);
+
+  const onSpeakerTap = () => {
+    if (voice.speakerOn && voice.audioBlocked) {
+      voice.enableAudio();
+      showNotice(undefined);
+      setAnnouncement("Table audio unlocked");
+      return;
+    }
+    const next = !voice.speakerOn;
+    voice.toggleSpeaker();
+    if (next && canSpeak) {
+      // Unlock speech synthesis within the user tap gesture on strict mobile browsers.
+      window.speechSynthesis.getVoices();
+    }
+    setAnnouncement(next ? "Speaker on. Friends and AI players are audible." : "Speaker off. Friends and AI players are muted.");
+  };
+
+  const onMicTap = () => {
+    const next = !voice.micOn;
+    voice.clearError();
+    showNotice(undefined);
+    voice.toggleMic();
+    setAnnouncement(next ? "Turning microphone on" : "Microphone muted");
+  };
+
+  const speakerActive = voice.speakerOn;
+  const speakerLive = speakerActive && (voice.remoteSpeaking || botSpeaking);
+  const micActive = voice.micOn;
+  const micLive = micActive && (voice.localSpeaking || userSpeaking);
+  const activeNotice = transientNotice ?? (error && !/already answered|answering/i.test(error) ? error : undefined);
+
+  const speakerLabel = voice.audioBlocked && speakerActive
+    ? "Tap to unlock table audio from friends and AI players"
+    : speakerActive
+      ? "Speaker on. Tap to mute friends and AI players."
+      : "Speaker off. Tap to hear friends and AI players.";
+
+  const micLabel = voice.micBusy
+    ? "Requesting microphone access"
+    : micActive
+      ? "Microphone on. Tap to mute."
+      : "Microphone off. Tap to speak to friends and AI players.";
+
+  return (
+    <aside className="voice-channel-dock" aria-label="Team audio controls">
+      <div className="voice-channel-icons" role="group" aria-label="Speaker and microphone">
+        <button
+          type="button"
+          className="voice-hud-btn"
+          data-control="speaker"
+          data-active={speakerActive}
+          data-speaking={speakerLive}
+          data-blocked={voice.audioBlocked && speakerActive}
+          aria-pressed={speakerActive}
+          aria-label={speakerLabel}
+          title={speakerLabel}
+          onClick={onSpeakerTap}
+        >
+          <SpeakerIcon muted={!speakerActive} />
+          {voice.audioBlocked && speakerActive && <span className="voice-unlock-dot" aria-hidden="true" />}
+        </button>
+
+        <button
+          type="button"
+          className="voice-hud-btn"
+          data-control="mic"
+          data-active={micActive}
+          data-busy={voice.micBusy}
+          data-speaking={micLive}
+          aria-pressed={micActive}
+          aria-label={micLabel}
+          title={micLabel}
+          disabled={!connected && !micActive}
+          onClick={onMicTap}
+        >
+          <MicIcon muted={!micActive} />
+        </button>
       </div>
-      <form className="bot-conversation-form" onSubmit={submit}>
-        <div className="voice-chat-compose">
-          {bots.length > 1 && <label className="bot-conversation-select">
-            <span>Message</span>
-            <select value={bot.id} onChange={event => setSelectedBot(event.target.value)} disabled={pending}>
-              {bots.map(player => <option key={player.id} value={player.id}>{player.name}</option>)}
-            </select>
-          </label>}
-          <label className="bot-conversation-input">
-            <span>Your question</span>
-            <input value={draft} onChange={event => setDraft(event.target.value)} maxLength={BOT_QUESTION_LIMIT} disabled={!connected} />
-          </label>
-          <button type="submit" className="bot-conversation-send" disabled={!connected || pending || !draft.trim()}>{pending ? "Waiting…" : "Send"}</button>
-        </div>
-        {callBots && <p className="bot-conversation-privacy">Your browser’s speech service listens for AI names. Questions sent to a bot are shared with the table and processed by Cloudflare AI.</p>}
-        {error && <p className="bot-conversation-error" role="alert">{error}</p>}
-      </form>
-    </>}
-  </dialog>;
+
+      {activeNotice && (
+        <button
+          type="button"
+          className="voice-channel-toast"
+          role="status"
+          aria-live="polite"
+          onClick={() => {
+            voice.clearError();
+            showNotice(undefined);
+          }}
+        >
+          {activeNotice}
+        </button>
+      )}
+
+      <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
+    </aside>
+  );
 }
+
+export { VoiceChannel as BotConversation };

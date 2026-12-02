@@ -27,7 +27,7 @@ import { formatRupees } from "./engine/currency";
 import { canClassicManage, classicBuildingGroupLocked, classicLiquidationValue, classicSpendableCash } from "./engine/classic";
 import { makeStartAction } from "./network/startAction";
 import BotLobbyControls from "./view/BotLobbyControls";
-import { BotConversation } from "./view/BotConversation";
+import { VoiceChannel } from "./view/BotConversation";
 import { useRoomVoice } from "./network/useRoomVoice";
 import TapDice from './view/TapDice';
 import {rollDice} from './network/random';
@@ -324,8 +324,8 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
   const mobile = useMobileInterface();
   const [lobbyStudio,setLobbyStudio] = useState<"token" | "dice">();
   const { game, connection, error, sendAction, reconnect, botChatAvailable, botChatEntries, botChatPending, botChatError, sendBotChat, voiceAvailable, sendVoice, subscribeVoice } = useGameRoom(session);
-  const voice = useRoomVoice(voiceAvailable && connection !== "offline" && connection !== "reconnecting", sendVoice, subscribeVoice);
-  const [talking, setTalking] = useState(false);
+  const seatedPlayer = game?.players.some((player) => player.id === session.player.id && !player.bot) ?? false;
+  const voice = useRoomVoice(voiceAvailable && seatedPlayer && connection === "connected", sendVoice, subscribeVoice);
   const [copied, setCopied] = useState(false);
   const [unityReady, setUnityReady] = useState(false);
   const [diceToolsOpen,setDiceToolsOpen]=useState(false);
@@ -468,19 +468,15 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
         {game.mayor && <CityHall game={game} localId={session.player.id} available={cityAvailable} officeLoanAvailable={loanAvailable}
           loansOnly={cityLoanView} open={cityOpen} onOpen={() => { setOpenWheelId(undefined); setCityLoanView(false); setCityOpen(true); }}
           onClose={() => { setCityLoanView(false); setCityOpen(false); }} sendAction={sendAction} />}
-        {hasVoiceChat && <button type="button" className="game-menu-trigger voice-chat-trigger" data-voice-live={voice.status === "joined" && !voice.muted} aria-haspopup="dialog" aria-expanded={talking}
-          onClick={() => { setCityOpen(false); setOpenWheelId(undefined); setDrawer(undefined); setTablePanel(undefined); setTalking(true); }}>
-          Voice Chat{voice.status === "joined" && !voice.muted && <span className="voice-chat-live-dot" aria-label="Microphone live" />}
-        </button>}
         <nav className="hud-navigation desktop-hud-navigation" aria-label="Game menu">
           <button type="button" onClick={toggleFullscreen} aria-label={fullscreen ? "Exit full screen" : "Enter full screen"} title={fullscreen ? "Exit full screen" : "Enter full screen"}>⛶</button>
         </nav>
         <button className="game-menu-trigger" type="button" aria-label="Open game menu" aria-haspopup="dialog" aria-expanded={drawer === "menu"} onClick={() => { setTablePanel(undefined); setDrawer("menu"); }}><span aria-hidden="true">☰</span> Menu</button>
       </header>
 
-      {hasVoiceChat && <BotConversation open={talking} players={game.players} localId={session.player.id} voice={voice} botsAvailable={botChatAvailable}
+      {hasVoiceChat && <VoiceChannel players={game.players} localId={session.player.id} voice={voice} botsAvailable={botChatAvailable}
         connected={connection === "connected"} entries={botChatEntries} pending={botChatPending} error={botChatError}
-        onClose={() => setTalking(false)} onSend={sendBotChat} />}
+        onSend={sendBotChat} />}
       {error && <p className="global-error">{error}</p>}
       {connection !== "connected" && <div className="connection-recovery" role="status"><strong>{connection === "offline" ? "You’re offline" : "Reconnecting to your table…"}</strong><span>Confirmed moves are saved. Keep this room open.</span><button type="button" onClick={reconnect}>Retry now</button></div>}
       {game.notice && <p className="global-error" role="status">{game.notice}</p>}
