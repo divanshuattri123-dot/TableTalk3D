@@ -1990,6 +1990,12 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
       if(!isCityId(action.city))return reject(state,'Choose an available city.');
       return addEvent({...state,city:action.city},`The room selected ${cityInfo(action.city).name}.`);
     }
+    case 'SET_BOT_LANGUAGE': {
+      if(state.phase!=='lobby'||state.players[0]?.id!==action.playerId)return reject(state,'Only the host can choose the AI voice language before starting.');
+      if(action.language!=='auto'&&action.language!=='en-IN'&&action.language!=='hi-IN')return reject(state,'Choose Auto, Hindi/Hinglish, or English.');
+      const label=action.language==='hi-IN'?'Hindi / Hinglish':action.language==='en-IN'?'English':'Auto (Hindi & English)';
+      return addEvent({...state,botLanguage:action.language},`AI voice language set to ${label}.`);
+    }
     case "SET_MODE": {
       if (state.phase !== "lobby" || state.players[0]?.id !== action.playerId) return reject(state, "Only the room creator can choose a mode before starting.");
       if (action.mode !== "classic" && action.mode !== "expanding" && action.mode !== "mayor") return reject(state, "Choose Classic, Expanding or Mayor.");
@@ -2149,7 +2155,7 @@ function reduceMayorClassic(state: GameState, action: GameAction): GameState {
 }
 
 const reduceCore = (state: GameState, action: GameAction): GameState => {
-  if(action.type==='ADD_BOT'||action.type==='REMOVE_BOT')return applyAction(state,action);
+  if(action.type==='ADD_BOT'||action.type==='REMOVE_BOT'||action.type==='SET_BOT_LANGUAGE')return applyAction(state,action);
   if (usesClassicRules(state) && state.phase !== "lobby") {
     return state.mode === "mayor" ? reduceMayorClassic(state, action) : reduceClassic(state, action);
   }

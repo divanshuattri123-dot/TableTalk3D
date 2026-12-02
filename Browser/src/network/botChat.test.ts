@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOT_MODEL, generateBotReply, readBotChat } from "../../party/botChat";
+import { RoomTableStory } from "../../party/tableStory";
 import { createInitialState, reduceGame } from "../engine/reducer";
 
 describe("bot conversation", () => {
@@ -80,5 +81,16 @@ describe("bot conversation", () => {
     await expect(generateBotReply({ run: async () => ({ response: interrupted }) }, state, bot, hindi))
       .resolves.toMatchObject({ reply: "मैं पहले सस्ती जगहें खरीदती हूँ। बाकी पैसे किराये के लिए रखती हूँ।" });
     expect(hindiInput.messages[0]?.content).toContain("Your name is Mira");
+
+    // Offer drop tracking (₹350 -> ₹250) and locked botLanguage flow into context!
+    const story = new RoomTableStory();
+    story.recordSpokenTurn(state, "human", bot.id, "Mira I offer 350 for Golconda Fort", "Hmm let me think.");
+    story.recordSpokenTurn(state, "human", bot.id, "Actually make it 250", "Wait what?");
+    const lockedHiState = { ...state, botLanguage: "hi-IN" as const };
+    const dropReq = readBotChat({ type: "bot_chat", requestId: "q5", botId: bot.id, text: "250 final offer!", language: "en-IN" })!;
+    await generateBotReply({ run }, lockedHiState, bot, dropReq, story.snapshotForBot(bot.id));
+    const [, dropInput] = run.mock.calls[3]!;
+    expect(dropInput.messages[0]?.content).toContain("dropped offer from ₹350 to ₹250");
+    expect(dropInput.messages[0]?.content).toContain("written in Devanagari");
   });
 });

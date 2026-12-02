@@ -24,6 +24,7 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
   const gameRef = useRef<GameState | undefined>(undefined);
   gameRef.current = game;
   const requestRef = useRef<{ id: string; timer: number } | undefined>(undefined);
+  const transcribeWaiters = useRef(new Map<string, { resolve: (value: { text: string; language?: BotChatLanguage } | undefined) => void; timer: number }>());
   const chatSequence = useRef(0);
 
   const finishBotChat = useCallback((id: string, message?: string) => {
@@ -64,7 +65,14 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
         }
         finishBotChat(entry.requestId);
       },
-      botChatError: finishBotChat
+      botChatError: finishBotChat,
+      voiceTranscript: (requestId, text, language) => {
+        const waiter = transcribeWaiters.current.get(requestId);
+        if (!waiter) return;
+        window.clearTimeout(waiter.timer);
+        transcribeWaiters.current.delete(requestId);
+        waiter.resolve(text ? { text, language } : undefined);
+      },
     }, session?.player, clientId);
     linkRef.current = link;
     const open = () => link.open(), close = () => link.disconnected(!navigator.onLine);
@@ -85,6 +93,11 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
       socket.close(1000, "Leaving game"); linkRef.current = null;
       if (requestRef.current) window.clearTimeout(requestRef.current.timer);
       requestRef.current = undefined;
+      for (const waiter of transcribeWaiters.current.values()) {
+        window.clearTimeout(waiter.timer);
+        waiter.resolve(undefined);
+      }
+      transcribeWaiters.current.clear();
     };
   }, [session?.player.color, session?.player.id, session?.player.name, roomCode, finishBotChat]);
   const sendAction = useCallback((action: GameAction) => linkRef.current?.sendAction(action) ?? false, []);
@@ -129,6 +142,20 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
     setBotChatError(undefined);
     return true;
   }, [finishBotChat, localPlayerId]);
+  const transcribeAudio = useCallback((audio: string, language?: BotChatLanguage) => {
+    return new Promise<{ text: string; language?: BotChatLanguage } | undefined>(resolve => {
+      const requestId = globalThis.crypto?.randomUUID?.() ?? `stt-${Date.now()}-${++chatSequence.current}`;
+      if (!linkRef.current?.sendVoiceTranscribe({ type: "voice_transcribe", requestId, audio, language })) {
+        resolve(undefined);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        transcribeWaiters.current.delete(requestId);
+        resolve(undefined);
+      }, 15_000);
+      transcribeWaiters.current.set(requestId, { resolve, timer });
+    });
+  }, []);
   return { game: game?.roomCode === roomCode ? game : undefined, connection, error, sendAction, reconnect,
-    botChatAvailable, botChatEntries, botChatError, botChatPending, sendBotChat, voiceAvailable, sendVoice, subscribeVoice };
+    botChatAvailable, botChatEntries, botChatError, botChatPending, sendBotChat, transcribeAudio, voiceAvailable, sendVoice, subscribeVoice };
 }

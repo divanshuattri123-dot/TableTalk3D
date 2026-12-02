@@ -15,6 +15,10 @@ describe("addressing a bot in a shared voice room", () => {
     expect(addressedBot("तारा इतना भाव मत खाओ", bots)).toBe("ai-3");
     expect(addressedBot("Arjun come on that's not fair", bots)).toBe("ai-2");
     expect(addressedBot("Tara, is that really your last price?", bots)).toBe("ai-3");
+    // Common Indian-English ASR phonetic spellings
+    expect(addressedBot("Hello Tera", bots)).toBe("ai-3");
+    expect(addressedBot("Hi Meera", bots)).toBe("ai-1");
+    expect(addressedBot("Hey Arjan", bots)).toBe("ai-2");
   });
 
   it("ignores background conversation, mentions, and other names", () => {
@@ -54,6 +58,13 @@ describe("addressing a bot in a shared voice room", () => {
     // Naming another bot switches the conversation cleanly!
     expect(resolveVoiceTarget("Arjun, what do you think?", bots, activeTara, humans, now))
       .toEqual({ botId: "ai-2", isFollowUp: false });
+    // Plain "Hello" stays silent when multiple humans are in the room!
+    expect(resolveVoiceTarget("Hello", bots, undefined, humans, now, { soloWithBots: false })).toBeUndefined();
+    // Plain "Hello" responds when playing solo against AI bots!
+    expect(resolveVoiceTarget("Hello", bots, undefined, [], now, { soloWithBots: true, preferredBotId: "ai-2" }))
+      .toEqual({ botId: "ai-2", isFollowUp: false });
+    expect(resolveVoiceTarget("नमस्ते", bots, undefined, [], now, { soloWithBots: true }))
+      .toEqual({ botId: "ai-1", isFollowUp: false });
   });
 
   it("detects speaker-to-mic bot echo to prevent self-triggering loops", () => {

@@ -214,6 +214,7 @@ export interface GameState {
   suspendedAuctionResumePhase?: DebtResumePhase;
   roomCode: string;
   boardSize: BoardSize;
+  botLanguage?: "auto" | "en-IN" | "hi-IN";
   phase: Phase;
   gangster?: GangsterState;
   players: Player[];
@@ -246,6 +247,7 @@ export type GameAction =
   | GangsterAction
   | {type:'ADD_BOT';playerId:string;level?:'pro'}
   | {type:'REMOVE_BOT';playerId:string;botId:string}
+  | {type:'SET_BOT_LANGUAGE';playerId:string;language:'auto'|'en-IN'|'hi-IN'}
   | {type:'SET_WORLD';playerId:string;world:WorldId}
   | { type:'SET_CITY'; playerId:string; city:CityId }
   | { type: "JOIN"; player: PlayerInput }

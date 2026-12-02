@@ -1,5 +1,5 @@
 import { botCharacter } from "../engine/botCharacters";
-import type { BotChatLanguage, BotChatTone } from "../network/protocol";
+import type { BotChatLanguage, BotChatTone, BotMicroCue } from "../network/protocol";
 
 const FEMALE_NAMES = /(?:^|[\s\-_(])(swara|स्वरा|kavya|काव्या|ananya|अनन्या|aarti|priya|neerja|नीरजा|meera|diya|aashi|lavanya|kalpana|heera|lekha|veena|samantha|zira|jenny|aria|sonia|hazel|susan|ava|emma|libby|natasha|clara|michelle|karen|moira|tessa|victoria)(?=$|[\s\-_).])/u;
 const MALE_NAMES = /(?:^|[\s\-_(])(madhur|मधुर|arjun|अर्जुन|aarav|आरव|kunal|rehaan|dhruv|prabhat|प्रभात|hemant|ravi|rishi|alex|david|daniel|mark|guy|ryan|george|andrew|brian|william|liam|thomas|christopher|eric|roger|steffan)(?=$|[\s\-_).])/u;
@@ -21,12 +21,36 @@ function canonicalSpeaker(raw: string | undefined) {
   return DEVANAGARI_SPEAKER_CANON[raw] ?? raw;
 }
 
+export type VoiceSelectionMode = "locked" | "bilingual";
+
+/** Returns true if the browser exposes at least one voice capable of reading Devanagari Hindi aloud. */
+export function hasHindiCapableVoice(voices: readonly SpeechSynthesisVoice[]): boolean {
+  return voices.some(voice => {
+    const lang = voice.lang.toLowerCase().replaceAll("_", "-");
+    const name = voice.name.toLowerCase();
+    return lang.startsWith("hi") || (/\bmultilingual\b/.test(name) && /natural|neural|online/.test(name));
+  });
+}
+
+/**
+ * Picks a distinct neural speaker per character.
+ * In "bilingual" mode (used for Auto and Hindi/Hinglish tables), prefers one consistent bilingual speaker
+ * per character across Hindi, Hinglish, and English (e.g. Mira -> Swara, Arjun -> Madhur, Tara -> Emma Multilingual)
+ * so switching languages mid-conversation never causes a jarring voice or accent jump.
+ */
 export function selectBotVoice(
   voices: readonly SpeechSynthesisVoice[],
   botId: string,
   language: BotChatLanguage = "en-IN",
+  mode: VoiceSelectionMode = "locked",
 ): SpeechSynthesisVoice | undefined {
   const { gender, voiceIndex } = botCharacter(botId);
+
+  if (mode === "bilingual") {
+    const bilingualVoice = selectConsistentBilingualVoice(voices, gender, voiceIndex);
+    if (bilingualVoice) return bilingualVoice;
+  }
+
   const locale = language.toLowerCase();
   const baseLanguage = locale.split("-")[0];
 
@@ -42,21 +66,17 @@ export function selectBotVoice(
   const candidates: Candidate[] = voices.flatMap((voice) => {
     const voiceLocale = voice.lang.toLowerCase().replaceAll("_", "-");
     const name = voice.name.toLowerCase();
+    if (CHILD_VOICES.test(name)) return [];
     const isSameBase = voiceLocale.split("-")[0] === baseLanguage;
     const isMultilingualNeural = /\bmultilingual\b/.test(name) && /natural|neural|online/.test(name);
-    // Microsoft Multilingual Online Natural voices (e.g. Emma/Ava/Andrew Multilingual)
-    // natively speak fluent Devanagari Hindi and Hinglish even though their tag is en-US.
     if (!isSameBase && !(baseLanguage === "hi" && isMultilingualNeural)) return [];
 
     const speakerName = name.replace(/(?:indic|multilingual)?neural\b/g, "");
     const femaleName = canonicalSpeaker(speakerName.match(FEMALE_NAMES)?.[1]);
     const maleName = canonicalSpeaker(speakerName.match(MALE_NAMES)?.[1]);
     const labeledGender = name.match(/\b(female|male)\b/)?.[1];
-    // Chrome exposes "Google US English" without a gender label; it is a natural female voice.
     const inferredGoogleFemale = !labeledGender && !femaleName && !maleName && /google us english/.test(name) ? "female" : undefined;
     const voiceGender = labeledGender ?? (femaleName ? "female" : maleName ? "male" : inferredGoogleFemale);
-    // Avoid assigning child voices (e.g. Microsoft Ana / Maisie) to adult game characters when adult voices exist.
-    if (CHILD_VOICES.test(name)) return [];
     const premium = /neural|natural|enhanced|premium|online|dragonhd|mai-voice|\bgoogle\b/.test(name);
     const multilingualBonus = Number(isMultilingualNeural && isSameBase);
     const quality = Number(premium) * 2 + Number(!voice.localService) + multilingualBonus;
@@ -88,7 +108,6 @@ export function selectBotVoice(
 
   if (matching[voiceIndex]) return matching[voiceIndex].voice;
 
-  // Assign unlabeled native voices in seat order, skipping seats that already have a matching speaker.
   const otherGenderCount = nativeOnly.length - nativeOnly.filter(c => c.voiceGender === gender).length - unknown.length;
   const earlierOtherSeats = voiceIndex + Number(gender === "male");
   const unnamedIndex = voiceIndex - matching.length + Math.max(0, earlierOtherSeats - otherGenderCount);
@@ -98,13 +117,55 @@ export function selectBotVoice(
   return fallback[voiceIndex % fallback.length]?.voice;
 }
 
+function selectConsistentBilingualVoice(
+  voices: readonly SpeechSynthesisVoice[],
+  gender: "female" | "male",
+  voiceIndex: number,
+): SpeechSynthesisVoice | undefined {
+  // Prefer voices proven to speak Hindi (Devanagari), Hinglish, AND English consistently:
+  // 1) Indian hi-IN neural voices (Swara / Madhur / Kavya / Ananya / Aarav / Arjun)
+  // 2) Microsoft Multilingual Online Natural voices (Emma / Ava / Andrew / Brian Multilingual)
+  const pool = voices.flatMap(voice => {
+    const name = voice.name.toLowerCase();
+    const voiceLocale = voice.lang.toLowerCase().replaceAll("_", "-");
+    if (CHILD_VOICES.test(name)) return [];
+    const isHiNeural = voiceLocale.startsWith("hi") && /natural|neural|online/.test(name);
+    const isMultilingualNeural = /\bmultilingual\b/.test(name) && /natural|neural|online/.test(name) && voiceLocale.startsWith("en");
+    if (!isHiNeural && !isMultilingualNeural) return [];
+
+    const speakerName = name.replace(/(?:indic|multilingual)?neural\b/g, "");
+    const femaleName = canonicalSpeaker(speakerName.match(FEMALE_NAMES)?.[1]);
+    const maleName = canonicalSpeaker(speakerName.match(MALE_NAMES)?.[1]);
+    const labeledGender = name.match(/\b(female|male)\b/)?.[1];
+    const voiceGender = labeledGender ?? (femaleName ? "female" : maleName ? "male" : undefined);
+    if (voiceGender !== gender) return [];
+
+    const speaker = femaleName ?? maleName ?? name;
+    // Rank warm/lively speakers intentionally: Swara/Madhur first for Mira/Arjun, Emma/Ava Multilingual for Tara!
+    const tier = isHiNeural ? 0 : speaker === "emma" ? 1 : speaker === "ava" ? 2 : speaker === "andrew" ? 1 : 3;
+    return [{ voice, speaker, tier }];
+  }).sort((a, b) => a.tier - b.tier || a.speaker.localeCompare(b.speaker));
+
+  const distinct = new Map<string, SpeechSynthesisVoice>();
+  for (const item of pool) {
+    if (!distinct.has(item.speaker)) distinct.set(item.speaker, item.voice);
+  }
+  const ordered = [...distinct.values()];
+  if (!ordered.length) return undefined;
+  return ordered[voiceIndex] ?? ordered[voiceIndex % ordered.length];
+}
+
 const PROSODY: Record<BotChatTone, { rate: number; pitch: number }> = {
   calm: { rate: 0, pitch: 0 },
   playful: { rate: 0.05, pitch: 0.07 },
-  firm: { rate: -0.07, pitch: -0.09 },
-  pleased: { rate: 0.03, pitch: 0.06 },
+  firm: { rate: -0.06, pitch: -0.08 },
+  pleased: { rate: 0.03, pitch: 0.05 },
   disappointed: { rate: -0.08, pitch: -0.07 },
   surprised: { rate: 0.07, pitch: 0.11 },
+  deadpan: { rate: -0.05, pitch: -0.08 },
+  excited: { rate: 0.08, pitch: 0.11 },
+  relieved: { rate: -0.04, pitch: 0.03 },
+  frustrated: { rate: 0.04, pitch: -0.06 },
 };
 
 export function prepareSpokenText(text: string, language: BotChatLanguage = "en-IN"): string {
@@ -113,6 +174,8 @@ export function prepareSpokenText(text: string, language: BotChatLanguage = "en-
     .replace(/\[[^\]]+\]\s*/g, "")
     .replace(/[*_`~#]+/g, "")
     .replace(/₹\s*(\d[\d,]*)/g, (_, num: string) => `${num.replace(/,/g, "")}${unit}`)
+    // Convert em-dashes into brief natural breath pauses so neural TTS doesn't clip across clauses.
+    .replace(/\s*[—–]\s*/g, ", ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -122,15 +185,67 @@ export function createBotUtterance(
   botId: string,
   language: BotChatLanguage = "en-IN",
   tone: BotChatTone = "calm",
+  mode: VoiceSelectionMode = "locked",
 ): SpeechSynthesisUtterance {
   const character = botCharacter(botId);
   const spoken = prepareSpokenText(text, language) || text;
   const utterance = new SpeechSynthesisUtterance(spoken);
   utterance.lang = language;
   const expression = PROSODY[tone] ?? PROSODY.calm;
-  utterance.rate = Math.max(0.75, Math.min(1.28, Number((character.rate + expression.rate).toFixed(2))));
-  utterance.pitch = Math.max(0.65, Math.min(1.4, Number((character.pitch + expression.pitch).toFixed(2))));
-  const voice = selectBotVoice(window.speechSynthesis.getVoices(), botId, language);
+  const voice = selectBotVoice(window.speechSynthesis.getVoices(), botId, language, mode);
   if (voice) utterance.voice = voice;
+
+  // Hindi-native voices (Swara/Madhur) speak English slightly more deliberately; add a small cadence lift for English lines.
+  const hiVoiceSpeakingEnglish = Boolean(voice && voice.lang.toLowerCase().startsWith("hi") && language === "en-IN");
+  const rateBoost = hiVoiceSpeakingEnglish ? 0.06 : 0;
+
+  utterance.rate = Math.max(0.76, Math.min(1.28, Number((character.rate + expression.rate + rateBoost).toFixed(2))));
+  utterance.pitch = Math.max(0.68, Math.min(1.36, Number((character.pitch + expression.pitch).toFixed(2))));
   return utterance;
+}
+
+let cueAudioCtx: AudioContext | undefined;
+
+/** Plays a subtle 160ms Web Audio micro-reaction cue (never bloats phone memory or requires external MP3s). */
+export function playBotMicroCue(cue: BotMicroCue | undefined) {
+  if (!cue || typeof window === "undefined") return;
+  const Ctor = (globalThis as typeof globalThis & { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
+    ?? (globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return;
+  try {
+    if (!cueAudioCtx || cueAudioCtx.state === "closed") cueAudioCtx = new Ctor();
+    if (cueAudioCtx.state === "suspended") void cueAudioCtx.resume().catch(() => undefined);
+    const now = cueAudioCtx.currentTime;
+    const osc = cueAudioCtx.createOscillator();
+    const gain = cueAudioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(cueAudioCtx.destination);
+
+    if (cue === "chime") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(780, now + 0.14);
+    } else if (cue === "amused") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(460, now + 0.12);
+    } else if (cue === "gasp") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(380, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.09);
+    } else {
+      // soft sigh
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(360, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+    }
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  } catch {
+    // Micro cues are purely decorative and never block gameplay or voice.
+  }
 }

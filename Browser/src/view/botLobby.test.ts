@@ -31,3 +31,23 @@ it('enables the Mayor selector only after the new lobby has saved its defaults',
   expect(button({ ...props, game: classic, configuringMap: true })).toContain('disabled');
   expect(button({ ...props, game: classic })).not.toContain('disabled');
 });
+
+it('exposes the pre-game AI voice language selector in desktop and mobile lobbies and enforces host-only SET_BOT_LANGUAGE', () => {
+  const lobby = host();
+  const hindi = reduceGame(lobby, { type: 'SET_BOT_LANGUAGE', playerId: 'h', language: 'hi-IN' });
+  expect(hindi.botLanguage).toBe('hi-IN');
+  const guestBlocked = reduceGame(hindi, { type: 'SET_BOT_LANGUAGE', playerId: 'other', language: 'en-IN' });
+  expect(guestBlocked.botLanguage).toBe('hi-IN');
+  expect(guestBlocked.notice).toContain('Only the host');
+
+  const desktopHtml = renderToStaticMarkup(createElement(BotLobbyControls, { game: hindi, localId: 'h', sendAction: vi.fn() }));
+  expect(desktopHtml).toContain('AI language');
+  expect(desktopHtml).toContain('Hindi / Hinglish');
+  expect(desktopHtml).toContain('aria-pressed="true"');
+
+  const mobileHtml = renderToStaticMarkup(createElement(MobileLobby, {
+    game: hindi, localId: 'h', isHost: true, sendAction: vi.fn(), onCopy: vi.fn(), copied: false, colorPicker: null
+  }));
+  expect(mobileHtml).toContain('AI: Hindi');
+  expect(mobileHtml).toContain('AI: English');
+});

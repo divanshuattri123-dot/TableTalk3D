@@ -4,6 +4,8 @@ import { hindiText } from "../src/network/protocol";
 import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
 import { botGameReply } from "./botGameVoice";
+import { RoomTableStory } from "./tableStory";
+import { readVoiceTranscribe, transcribeVoiceClip } from "./voiceTranscribe";
 import { SavedRoom } from "./roomStore";
 import {serveUnityChunks} from './chunkedAssets';
 import {hasBotDecision,chooseBotAction,botThinkDelay} from './botRunner';
@@ -50,6 +52,7 @@ const asClientMessage = (raw: string): ClientMessage | undefined => {
     const parsed = JSON.parse(raw) as Partial<ClientMessage>;
     if (parsed.type === "sync") return { type: "sync" };
     if (parsed.type === "bot_chat") return readBotChat(parsed);
+    if (parsed.type === "voice_transcribe") return readVoiceTranscribe(parsed);
     if (parsed.type === "voice_join" || parsed.type === "voice_mute") {
       return typeof parsed.muted === "boolean" ? { type: parsed.type, muted: parsed.muted } : undefined;
     }
@@ -76,6 +79,8 @@ export class GameRoom extends Server<Env> {
   private botReplyPending = false;
   private lastGameVoice = 0;
   private recentBotQuestions = new Map<string, number>();
+  private lastTranscribeAt = new Map<string, number>();
+  private tableStory = new RoomTableStory();
 
   async onStart() {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -144,6 +149,10 @@ export class GameRoom extends Server<Env> {
       await this.replyToBotChat(sender, incoming);
       return;
     }
+    if (incoming.type === "voice_transcribe") {
+      await this.handleVoiceTranscribe(sender, incoming);
+      return;
+    }
     if (incoming.type !== "action") {
       this.handleVoiceMessage(sender, incoming);
       return;
@@ -203,7 +212,8 @@ export class GameRoom extends Server<Env> {
   }
 
   private announceGameVoice(previous: GameState, state: GameState, action: GameAction) {
-    const comment = botGameReply(previous, state, action);
+    const { auctionClosed } = this.tableStory.recordAction(previous, state, action);
+    const comment = botGameReply(previous, state, action, { story: this.tableStory, auctionClosed });
     if (!comment || (!comment.priority && (this.botReplyPending || Date.now() - this.lastGameVoice < 8_000))) return;
     const listeners = this.voiceConnections();
     if (!listeners.length) return;
@@ -238,7 +248,8 @@ export class GameRoom extends Server<Env> {
     this.botReplyPending = true;
     try {
       // Inference stays outside the saved move queue and the deterministic rules engine.
-      const { reply, tone } = await generateBotReply(ai, state, bot, request);
+      const { reply, tone } = await generateBotReply(ai, state, bot, request, this.tableStory.snapshotForBot(bot.id));
+      this.tableStory.recordSpokenTurn(state, player.id, bot.id, request.text, reply);
       const entry: BotChatEntry = {
         requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply, tone,
         language: hindiText(reply) ? "hi-IN" : request.language
@@ -251,6 +262,33 @@ export class GameRoom extends Server<Env> {
       fail("The AI player couldn't answer right now. The game is still available.");
     } finally {
       this.botReplyPending = false;
+    }
+  }
+
+  private async handleVoiceTranscribe(sender: Connection<SeatConnection>, request: Extract<ClientMessage, { type: "voice_transcribe" }>) {
+    const empty = () => {
+      if (sender.readyState === 1) this.send(sender, { type: "voice_transcript", requestId: request.requestId, text: "" });
+    };
+    const seat = sender.state?.seat;
+    const ai = this.env.AI;
+    if (!ai || !seat || !this.room.state.players.some(player => player.id === seat && !player.bot)) {
+      empty();
+      return;
+    }
+    const now = Date.now();
+    const prev = this.lastTranscribeAt.get(sender.id) ?? 0;
+    if (now - prev < 900) {
+      empty();
+      return;
+    }
+    this.lastTranscribeAt.set(sender.id, now);
+    try {
+      const { text, language } = await transcribeVoiceClip(ai, request);
+      if (sender.readyState === 1) {
+        this.send(sender, { type: "voice_transcript", requestId: request.requestId, text, language });
+      }
+    } catch {
+      empty();
     }
   }
 

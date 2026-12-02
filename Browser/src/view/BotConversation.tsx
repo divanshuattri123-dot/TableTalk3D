@@ -4,15 +4,19 @@ import type { Player } from "../engine/types";
 import type { useRoomVoice } from "../network/useRoomVoice";
 import { hindiText, hinglishHindiCue } from "../network/protocol";
 import type { BotChatEntry, BotChatLanguage } from "../network/protocol";
-import { createBotUtterance } from "./botVoice";
+import { createBotUtterance, hasHindiCapableVoice, playBotMicroCue } from "./botVoice";
+import type { VoiceSelectionMode } from "./botVoice";
 import { isLikelyBotEcho, resolveVoiceTarget } from "./voiceAddress";
 import type { ActiveVoiceExchange } from "./voiceAddress";
 import { useBotCalls } from "./useBotCalls";
+import type { TranscribeAudio } from "./useBotCalls";
 import "./botConversation.css";
 
 interface VoiceChannelProps {
   players: readonly Player[];
   localId: string;
+  activePlayerId?: string;
+  botLanguage?: "auto" | "en-IN" | "hi-IN";
   connected: boolean;
   botsAvailable: boolean;
   voice: ReturnType<typeof useRoomVoice>;
@@ -20,6 +24,7 @@ interface VoiceChannelProps {
   pending: boolean;
   error?: string;
   onSend: (botId: string, question: string, language?: BotChatLanguage) => boolean;
+  onTranscribe?: TranscribeAudio;
 }
 
 interface QueuedSpeech {
@@ -28,6 +33,7 @@ interface QueuedSpeech {
   text: string;
   language: BotChatLanguage;
   tone: BotChatEntry["tone"];
+  microCue?: BotChatEntry["microCue"];
   priority: boolean;
 }
 
@@ -108,6 +114,8 @@ function MicIcon({ muted }: { muted: boolean }) {
 export function VoiceChannel({
   players,
   localId,
+  activePlayerId,
+  botLanguage = "auto",
   connected,
   botsAvailable,
   voice,
@@ -115,19 +123,31 @@ export function VoiceChannel({
   pending,
   error,
   onSend,
+  onTranscribe,
 }: VoiceChannelProps) {
   const bots = useMemo(() => players.filter(player => player.bot && !player.bankrupt), [players]);
   const humanNames = useMemo(
     () => players.filter(player => !player.bot && player.id !== localId).map(player => player.name),
     [players, localId]
   );
+  const soloWithBots = humanNames.length === 0 && bots.length > 0;
+  const shownMicHintRef = useRef(false);
+  const voiceMode: VoiceSelectionMode = botLanguage === "en-IN" ? "locked" : "bilingual";
 
   const [botSpeaking, setBotSpeaking] = useState(false);
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [recognitionCooldown, setRecognitionCooldown] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [transientNotice, setTransientNotice] = useState<string>();
-  const [preferredLanguage, setPreferredLanguage] = useState<BotChatLanguage>(defaultRecognitionLocale);
+  const [preferredLanguage, setPreferredLanguage] = useState<BotChatLanguage>(() =>
+    botLanguage === "hi-IN" || botLanguage === "en-IN" ? botLanguage : defaultRecognitionLocale()
+  );
+
+  useEffect(() => {
+    if (botLanguage === "hi-IN" || botLanguage === "en-IN") {
+      setPreferredLanguage(botLanguage);
+    }
+  }, [botLanguage]);
 
   const activeExchangeRef = useRef<ActiveVoiceExchange | undefined>(undefined);
   const speechQueueRef = useRef<QueuedSpeech[]>([]);
@@ -233,7 +253,8 @@ export function VoiceChannel({
     };
 
     try {
-      const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone);
+      if (next.microCue) playBotMicroCue(next.microCue);
+      const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone, voiceMode);
       utterance.onend = finish;
       utterance.onerror = finish;
       // Guard against browser speechSynthesis stalls where onend fails to fire on online voices.
@@ -253,6 +274,24 @@ export function VoiceChannel({
     } catch {
       finish();
     }
+  }, [canSpeak, voiceMode]);
+
+  // Allow natural human interruption (barge-in): cuts off the bot cleanly mid-sentence without losing echo protection.
+  const handleBargeIn = useCallback(() => {
+    if (!speakingRef.current) return;
+    window.clearTimeout(deferTimerRef.current);
+    window.clearTimeout(safetyTimerRef.current);
+    window.clearTimeout(cooldownTimerRef.current);
+    speechQueueRef.current = [];
+    speakingRef.current = false;
+    setBotSpeaking(false);
+    setRecognitionCooldown(false);
+    if (activeExchangeRef.current) {
+      activeExchangeRef.current = { ...activeExchangeRef.current, updatedAt: Date.now() };
+    }
+    if (canSpeak) {
+      try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
+    }
   }, [canSpeak]);
 
   // Immediately stop bot speech when the speaker toggle is turned off.
@@ -271,12 +310,21 @@ export function VoiceChannel({
     const newEntries = entries.filter(entry => !seenEntriesRef.current.has(entry.requestId));
     if (!newEntries.length) return;
 
+    const availableVoices = canSpeak ? window.speechSynthesis.getVoices() : [];
+    const hindiVoiceReady = !availableVoices.length || hasHindiCapableVoice(availableVoices);
+
     for (const entry of newEntries) {
       seenEntriesRef.current.add(entry.requestId);
       const isDirectReply = Boolean(entry.question);
-      const useHindi = entry.commentHi
-        ? preferredLanguage === "hi-IN"
-        : hindiText(entry.reply) || entry.language === "hi-IN";
+      const wantsHindi = botLanguage === "hi-IN"
+        ? Boolean(entry.commentHi || hindiText(entry.reply))
+        : botLanguage === "en-IN"
+          ? false
+          : entry.commentHi
+            ? preferredLanguage === "hi-IN"
+            : hindiText(entry.reply) || entry.language === "hi-IN";
+      // For dual-language board reactions on desktop browsers lacking a Hindi TTS voice, fall back to English so audio is never silent.
+      const useHindi = wantsHindi && (hindiVoiceReady || !entry.commentHi || hindiText(entry.reply));
       const spokenText = (useHindi && entry.commentHi ? entry.commentHi : entry.reply).trim();
       const spokenLang: BotChatLanguage = useHindi ? "hi-IN" : "en-IN";
 
@@ -307,14 +355,15 @@ export function VoiceChannel({
         text: spokenText,
         language: spokenLang,
         tone: entry.tone,
-        priority: isDirectReply || entry.eventKind === "trade" || entry.eventKind === "win",
+        microCue: entry.microCue,
+        priority: isDirectReply || entry.eventKind === "trade" || entry.eventKind === "win" || entry.eventKind === "auction",
       });
     }
 
     flushSpeechQueue(0);
-  }, [entries, flushSpeechQueue, localId, preferredLanguage, voice.speakerOn]);
+  }, [botLanguage, entries, flushSpeechQueue, localId, preferredLanguage, voice.speakerOn]);
 
-  const handleRecognizedWords = useCallback((words: string) => {
+  const handleRecognizedWords = useCallback((words: string, detectedLanguage?: BotChatLanguage) => {
     if (!connected || !botsAvailable || pending || !bots.length) return;
     const now = Date.now();
     const recentTexts = recentBotSpeechRef.current
@@ -331,13 +380,21 @@ export function VoiceChannel({
       return;
     }
 
-    const match = resolveVoiceTarget(words, bots, activeExchangeRef.current, humanNames, now);
+    const match = resolveVoiceTarget(words, bots, activeExchangeRef.current, humanNames, now, {
+      soloWithBots,
+      preferredBotId: activePlayerId,
+    });
     if (!match) return;
 
-    const wantsHindi = hinglishHindiCue(words)
-      || (match.isFollowUp && activeExchangeRef.current?.language === "hi-IN" && !/^[a-z0-9\s.,!?'"₹-]+$/i.test(words));
+    const wantsHindi = botLanguage === "hi-IN"
+      ? true
+      : botLanguage === "en-IN"
+        ? false
+        : detectedLanguage === "hi-IN"
+          || hinglishHindiCue(words)
+          || (match.isFollowUp && activeExchangeRef.current?.language === "hi-IN" && !/^[a-z0-9\s.,!?'"₹-]+$/i.test(words));
     const replyLang: BotChatLanguage = wantsHindi ? "hi-IN" : "en-IN";
-    setPreferredLanguage(replyLang);
+    if (botLanguage === "auto") setPreferredLanguage(replyLang);
     lastSpokenRequestRef.current = { key: normalizedKey, at: now };
 
     if (onSend(match.botId, words, replyLang)) {
@@ -347,7 +404,7 @@ export function VoiceChannel({
         language: replyLang,
       };
     }
-  }, [bots, botsAvailable, connected, humanNames, onSend, pending]);
+  }, [activePlayerId, botLanguage, bots, botsAvailable, connected, humanNames, onSend, pending, soloWithBots]);
 
   const recognitionEnabled = connected && botsAvailable && voice.micOn && bots.length > 0;
   const recognitionPaused = botSpeaking || recognitionCooldown;
@@ -359,7 +416,18 @@ export function VoiceChannel({
     preferredLanguage,
     handleRecognizedWords,
     setUserSpeaking,
+    onTranscribe,
+    handleBargeIn,
   );
+
+  // Brief non-blocking tip the first time the player turns their mic on so they know how to call bots.
+  useEffect(() => {
+    if (!voice.micOn || shownMicHintRef.current || !bots.length || voice.error) return;
+    shownMicHintRef.current = true;
+    const names = bots.slice(0, 3).map(bot => botCharacter(bot.id).name);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0];
+    showNotice(soloWithBots ? `Mic live — say “Hello” or call ${list}` : `Mic live — call ${list} by name`);
+  }, [bots, showNotice, soloWithBots, voice.error, voice.micOn]);
 
   // Only surface unexpected recognition errors if mic is active and not already showing a mic permission error.
   useEffect(() => {
@@ -448,6 +516,7 @@ export function VoiceChannel({
         <button
           type="button"
           className="voice-channel-toast"
+          data-tone={activeNotice.startsWith("Mic live") ? "info" : "warn"}
           role="status"
           aria-live="polite"
           onClick={() => {

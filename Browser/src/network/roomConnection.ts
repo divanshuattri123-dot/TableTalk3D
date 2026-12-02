@@ -1,5 +1,5 @@
 import type { GameAction, GameState, PlayerInput } from "../engine/types";
-import type { BotChatEntry, BotChatRequest, ConnectionState, ServerMessage, VoiceClientMessage, VoiceServerMessage } from "./protocol";
+import type { BotChatEntry, BotChatLanguage, BotChatRequest, ConnectionState, ServerMessage, VoiceClientMessage, VoiceServerMessage, VoiceTranscribeRequest } from "./protocol";
 
 interface Socket {
   readyState: number;
@@ -15,6 +15,7 @@ interface Callbacks {
   voiceMessage?(message: VoiceServerMessage): void;
   botChatReply?(entry: BotChatEntry): void;
   botChatError?(requestId: string, message: string): void;
+  voiceTranscript?(requestId: string, text: string, language?: BotChatLanguage): void;
 }
 
 export class RoomConnection {
@@ -50,6 +51,7 @@ export class RoomConnection {
     }
     if (message.type === "bot_chat_reply") { this.callbacks.botChatReply?.(message.entry); return; }
     if (message.type === "bot_chat_error") { this.callbacks.botChatError?.(message.requestId, message.message); return; }
+    if (message.type === "voice_transcript") { this.callbacks.voiceTranscript?.(message.requestId, message.text, message.language); return; }
     if (message.type === "voice_roster" || message.type === "voice_signal") {
       this.callbacks.voiceMessage?.(message);
       return;
@@ -84,6 +86,12 @@ export class RoomConnection {
     return true;
   }
   sendBotChat(request: BotChatRequest) {
+    if (!this.canChat || !this.ready || this.socket.readyState !== 1) return false;
+    this.socket.send(JSON.stringify(request));
+    return true;
+  }
+
+  sendVoiceTranscribe(request: VoiceTranscribeRequest) {
     if (!this.canChat || !this.ready || this.socket.readyState !== 1) return false;
     this.socket.send(JSON.stringify(request));
     return true;

@@ -323,7 +323,7 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
   const publisher=usePublisher();
   const mobile = useMobileInterface();
   const [lobbyStudio,setLobbyStudio] = useState<"token" | "dice">();
-  const { game, connection, error, sendAction, reconnect, botChatAvailable, botChatEntries, botChatPending, botChatError, sendBotChat, voiceAvailable, sendVoice, subscribeVoice } = useGameRoom(session);
+  const { game, connection, error, sendAction, reconnect, botChatAvailable, botChatEntries, botChatPending, botChatError, sendBotChat, transcribeAudio, voiceAvailable, sendVoice, subscribeVoice } = useGameRoom(session);
   const seatedPlayer = game?.players.some((player) => player.id === session.player.id && !player.bot) ?? false;
   const voice = useRoomVoice(voiceAvailable && seatedPlayer && connection === "connected", sendVoice, subscribeVoice);
   const [copied, setCopied] = useState(false);
@@ -474,9 +474,9 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
         <button className="game-menu-trigger" type="button" aria-label="Open game menu" aria-haspopup="dialog" aria-expanded={drawer === "menu"} onClick={() => { setTablePanel(undefined); setDrawer("menu"); }}><span aria-hidden="true">☰</span> Menu</button>
       </header>
 
-      {hasVoiceChat && <VoiceChannel players={game.players} localId={session.player.id} voice={voice} botsAvailable={botChatAvailable}
+      {hasVoiceChat && <VoiceChannel players={game.players} localId={session.player.id} activePlayerId={game.activePlayerId} botLanguage={game.botLanguage} voice={voice} botsAvailable={botChatAvailable}
         connected={connection === "connected"} entries={botChatEntries} pending={botChatPending} error={botChatError}
-        onSend={sendBotChat} />}
+        onSend={sendBotChat} onTranscribe={transcribeAudio} />}
       {error && <p className="global-error">{error}</p>}
       {connection !== "connected" && <div className="connection-recovery" role="status"><strong>{connection === "offline" ? "You’re offline" : "Reconnecting to your table…"}</strong><span>Confirmed moves are saved. Keep this room open.</span><button type="button" onClick={reconnect}>Retry now</button></div>}
       {game.notice && <p className="global-error" role="status">{game.notice}</p>}

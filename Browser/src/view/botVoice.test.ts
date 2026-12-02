@@ -94,6 +94,24 @@ describe("bot voice selection", () => {
     expect(selectBotVoice(voices, "ai-3", "en-IN")).toBe(emma);
   });
 
+  it("keeps one consistent bilingual speaker per character across Hindi and English in bilingual mode", () => {
+    const swara = voice("Microsoft स्वरा Online (Natural) - Hindi (India)", "hi-IN", false);
+    const madhur = voice("Microsoft मधुर Online (Natural) - Hindi (India)", "hi-IN", false);
+    const emma = voice("Microsoft Emma Multilingual Online (Natural) - English (United States)", "en-US", false);
+    const neerja = voice("Microsoft Neerja Online (Natural) - English (India)", "en-IN", false);
+    const prabhat = voice("Microsoft Prabhat Online (Natural) - English (India)", "en-IN", false);
+    const voices = [neerja, prabhat, swara, madhur, emma];
+
+    // Exact same speaker whether speaking Hindi OR English!
+    expect(selectBotVoice(voices, "ai-1", "hi-IN", "bilingual")).toBe(swara);
+    expect(selectBotVoice(voices, "ai-1", "en-IN", "bilingual")).toBe(swara);
+    expect(selectBotVoice(voices, "ai-2", "hi-IN", "bilingual")).toBe(madhur);
+    expect(selectBotVoice(voices, "ai-2", "en-IN", "bilingual")).toBe(madhur);
+    expect(selectBotVoice(voices, "ai-3", "hi-IN", "bilingual")).toBe(emma);
+    expect(selectBotVoice(voices, "ai-3", "en-IN", "bilingual")).toBe(emma);
+    expect(prepareSpokenText("Wait — ₹350 to ₹250?", "en-IN")).toBe("Wait, 350 rupees to 250 rupees?");
+  });
+
   it("keeps the Hindi locale, cleans rupee symbols, and preserves distinct delivery when only English is available", () => {
     class MockUtterance {
       lang = "";

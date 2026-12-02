@@ -119,6 +119,11 @@
   pointer-events: auto;
 }
 
+.voice-channel-toast[data-tone="info"] {
+  border-color: #b7cfb3;
+  border-left-color: #2b6f4c;
+}
+
 @keyframes voice-speaking-ring {
   0% { box-shadow: 0 0 0 0 #f5d36c88, 0 4px 16px #173d2b66; }
   70% { box-shadow: 0 0 0 8px #f5d36c00, 0 4px 16px #173d2b66; }
@@ -185,4 +190,47 @@
     animation: none;
     transition: none;
   }
+}
+
+/* Pre-game AI voice language selector in lobby */
+.bot-language-picker {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.bot-language-label {
+  font: 700 11px/1.2 "Segoe UI", sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #536b49;
+}
+
+.bot-language-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.bot-language-option {
+  min-height: 36px;
+  padding: 6px 6px;
+  border: 1px solid #b8c7a4;
+  border-radius: 9px;
+  background: #f1f4e5;
+  color: #31503c;
+  font: 700 11px/1.2 "Segoe UI", sans-serif;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.bot-language-option[aria-pressed="true"] {
+  background: #2b6748;
+  border-color: #1f5036;
+  color: #fffaf0;
+}
+
+.bot-language-option:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
