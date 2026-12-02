@@ -204,6 +204,27 @@ export function createBotUtterance(
   return utterance;
 }
 
+let speechWarmed = false;
+
+/** Pre-warms online neural SpeechSynthesis silently on the first user tap so Turn 1 has zero cold-start lag. */
+export function warmBotSpeech(language: BotChatLanguage = "en-IN", mode: VoiceSelectionMode = "bilingual") {
+  if (speechWarmed || typeof window === "undefined" || !("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return;
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+  speechWarmed = true;
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    const u = new SpeechSynthesisUtterance(" ");
+    u.lang = language;
+    u.volume = 0;
+    u.rate = 2;
+    const voice = selectBotVoice(voices, "ai-1", language, mode);
+    if (voice) u.voice = voice;
+    window.speechSynthesis.speak(u);
+  } catch {
+    // Warmup is strictly best-effort.
+  }
+}
+
 let cueAudioCtx: AudioContext | undefined;
 
 /** Plays a subtle 160ms Web Audio micro-reaction cue (never bloats phone memory or requires external MP3s). */

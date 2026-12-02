@@ -4,7 +4,7 @@ import type { Player } from "../engine/types";
 import type { useRoomVoice } from "../network/useRoomVoice";
 import { hindiText, hinglishHindiCue } from "../network/protocol";
 import type { BotChatEntry, BotChatLanguage } from "../network/protocol";
-import { createBotUtterance, hasHindiCapableVoice, playBotMicroCue } from "./botVoice";
+import { createBotUtterance, hasHindiCapableVoice, playBotMicroCue, warmBotSpeech } from "./botVoice";
 import type { VoiceSelectionMode } from "./botVoice";
 import { isLikelyBotEcho, resolveVoiceTarget } from "./voiceAddress";
 import type { ActiveVoiceExchange } from "./voiceAddress";
@@ -37,7 +37,7 @@ interface QueuedSpeech {
   priority: boolean;
 }
 
-const POST_SPEECH_COOLDOWN_MS = 850;
+const POST_SPEECH_COOLDOWN_MS = 420;
 const REMOTE_SPEECH_DEFER_MS = 1_800;
 const ECHO_MEMORY_MS = 12_000;
 const DUPLICATE_UTTERANCE_MS = 4_500;
@@ -160,6 +160,7 @@ export function VoiceChannel({
   const lastSpokenRequestRef = useRef<{ key: string; at: number } | undefined>(undefined);
   const deferTimerRef = useRef<number | undefined>(undefined);
   const safetyTimerRef = useRef<number | undefined>(undefined);
+  const startWatchdogRef = useRef<number | undefined>(undefined);
   const cooldownTimerRef = useRef<number | undefined>(undefined);
   const noticeTimerRef = useRef<number | undefined>(undefined);
 
@@ -195,6 +196,7 @@ export function VoiceChannel({
   const stopBotSpeech = useCallback(() => {
     window.clearTimeout(deferTimerRef.current);
     window.clearTimeout(safetyTimerRef.current);
+    window.clearTimeout(startWatchdogRef.current);
     window.clearTimeout(cooldownTimerRef.current);
     speechQueueRef.current = [];
     speakingRef.current = false;
@@ -231,6 +233,7 @@ export function VoiceChannel({
 
     const finish = () => {
       window.clearTimeout(safetyTimerRef.current);
+      window.clearTimeout(startWatchdogRef.current);
       if (!speakingRef.current) return;
       speakingRef.current = false;
       setBotSpeaking(false);
@@ -254,22 +257,51 @@ export function VoiceChannel({
 
     try {
       if (next.microCue) playBotMicroCue(next.microCue);
-      const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone, voiceMode);
-      utterance.onend = finish;
-      utterance.onerror = finish;
+      let started = false;
+      let retried = false;
+      let activeUtterance: SpeechSynthesisUtterance | undefined;
+
       // Guard against browser speechSynthesis stalls where onend fails to fire on online voices.
       const maxWait = Math.max(7_500, next.text.length * 145);
       safetyTimerRef.current = window.setTimeout(finish, maxWait);
-      const startSpeak = () => {
+
+      const launchUtterance = () => {
         if (!speakingRef.current || !speakerOnRef.current) return;
+        const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone, voiceMode);
+        activeUtterance = utterance;
+        utterance.onstart = () => {
+          if (utterance !== activeUtterance) return;
+          started = true;
+          window.clearTimeout(startWatchdogRef.current);
+        };
+        utterance.onend = () => {
+          if (utterance === activeUtterance) finish();
+        };
+        utterance.onerror = () => {
+          if (utterance === activeUtterance) finish();
+        };
+        // Cloud neural voices (Edge/Chrome) occasionally stall silently before onstart; retry once quickly after 1.8s.
+        window.clearTimeout(startWatchdogRef.current);
+        startWatchdogRef.current = window.setTimeout(() => {
+          if (started || utterance !== activeUtterance || !speakingRef.current || !speakerOnRef.current) return;
+          if (!retried) {
+            retried = true;
+            activeUtterance = undefined;
+            try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
+            window.setTimeout(launchUtterance, 60);
+          } else {
+            finish();
+          }
+        }, 1_800);
         window.speechSynthesis.speak(utterance);
       };
+
       // Avoid Chromium's cancel()+speak() same-tick bug where cancel() silently aborts the newly queued utterance.
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
         window.speechSynthesis.cancel();
-        window.setTimeout(startSpeak, 50);
+        window.setTimeout(launchUtterance, 50);
       } else {
-        startSpeak();
+        launchUtterance();
       }
     } catch {
       finish();
@@ -281,6 +313,7 @@ export function VoiceChannel({
     if (!speakingRef.current) return;
     window.clearTimeout(deferTimerRef.current);
     window.clearTimeout(safetyTimerRef.current);
+    window.clearTimeout(startWatchdogRef.current);
     window.clearTimeout(cooldownTimerRef.current);
     speechQueueRef.current = [];
     speakingRef.current = false;
@@ -444,8 +477,9 @@ export function VoiceChannel({
     const next = !voice.speakerOn;
     voice.toggleSpeaker();
     if (next && canSpeak) {
-      // Unlock speech synthesis within the user tap gesture on strict mobile browsers.
+      // Unlock and pre-warm speech synthesis within the user tap gesture so Turn 1 starts immediately.
       window.speechSynthesis.getVoices();
+      warmBotSpeech(preferredLanguage, voiceMode);
     }
     setAnnouncement(next ? "Speaker on. Friends and AI players are audible." : "Speaker off. Friends and AI players are muted.");
   };
@@ -454,6 +488,9 @@ export function VoiceChannel({
     const next = !voice.micOn;
     voice.clearError();
     showNotice(undefined);
+    if (next && canSpeak && voice.speakerOn) {
+      warmBotSpeech(preferredLanguage, voiceMode);
+    }
     voice.toggleMic();
     setAnnouncement(next ? "Turning microphone on" : "Microphone muted");
   };

@@ -14,8 +14,25 @@ import {
 import type { BotChatLanguage, BotChatRequest, BotChatTone, BotChatTurn } from "../src/network/protocol";
 
 export const BOT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const REPLY_TOKENS = 120;
+const REPLY_TOKENS = 90;
 const SAFE_SPEAKER_LABEL = /^(?:Player [1-6]|Seat [1-6])(?: \([A-Za-z]+\))?$/;
+
+const BARE_GREETING = /^(?:(?:hey|hi|hello|helo|halo|yo|namaste|namaskar|हेलो|नमस्ते|हाय|अरे)[\s,!?।.]*(?:mira|meera|myra|meira|arjun|arjan|tara|taara|terra|kabir|zoya|dev|मीरा|मिरा|अर्जुन|तारा|टारा)?[\s,!?।.]*)$/u;
+
+const FAST_GREETINGS: Record<string, ReadonlyArray<{ en: string; hi: string; tone: BotChatTone }>> = {
+  "ai-1": [
+    { en: "Hey! Ready for a fun game, or are you already eyeing my streets?", hi: "अरे हेलो! बढ़िया खेल के लिए तैयार हो, या अभी से मेरी ज़मीन पर नज़र है?", tone: "pleased" },
+    { en: "Hello again! Come on, roll the dice — let's see what luck brings tonight.", hi: "अरे फिर से हेलो? चलो पासे फेंको, देखते हैं आज किस्मत किसका साथ देती है!", tone: "playful" },
+  ],
+  "ai-2": [
+    { en: "Hey. Grab your seat before the bank starts charging entry rent.", hi: "नमस्ते। बैठो यार, इससे पहले कि बैंक यहाँ बैठने का भी किराया मांग ले।", tone: "deadpan" },
+    { en: "Hi again. All warmed up, or just stalling before my next rent bill?", hi: "अरे फिर से हेलो? खेल शुरू करें, या मेरे अगले किराये से बच रहे हो?", tone: "deadpan" },
+  ],
+  "ai-3": [
+    { en: "Heyyy! Hope your wallet's ready, because I'm bidding on everything tonight!", hi: "अरे हेलो! जेब संभाल लो, आज तो हर बोली मैं ही उठाने वाली हूँ!", tone: "excited" },
+    { en: "Double hello? Somebody's nervous about my next move already!", hi: "दो बार हेलो? लगता है मेरी अगली चाल से अभी से डर गए!", tone: "playful" },
+  ],
+};
 
 interface ChatMessage { role: "system" | "user" | "assistant"; content: string }
 interface BotChatModel {
@@ -125,8 +142,8 @@ function tableContext(
     botsTurn: state.activePlayerId === bot.id,
     inJail: bot.inJail,
     lastRoll,
-    namedDeeds,
-    deedIndex: language === "hi-IN" && !namedDeeds.length
+    namedDeeds: namedDeeds.length ? namedDeeds : undefined,
+    deedIndex: language === "hi-IN" && !namedDeeds.length && /कीमत|क़ीमत|दाम|प्राइस|कितन/u.test(request.text)
       ? availableDeeds.map(place => [place.name, place.price]) : undefined,
     mayor: state.mayor?.mayorId === bot.id,
     wanted: state.gangster?.wanted?.playerId === bot.id,
@@ -158,6 +175,14 @@ export async function generateBotReply(
   const lockedLang = state.botLanguage === "hi-IN" || state.botLanguage === "en-IN" ? state.botLanguage : undefined;
   const language = lockedLang ?? request.language ?? (hinglishHindiCue(request.text) ? "hi-IN" : undefined);
 
+  // Instant fast-path for simple greetings ("Hello", "Hi Tara", "नमस्ते") so the table responds immediately (<20ms server).
+  const normalizedGreeting = request.text.normalize("NFC").trim().toLowerCase();
+  if (BARE_GREETING.test(normalizedGreeting)) {
+    const pool = FAST_GREETINGS[bot.id] ?? FAST_GREETINGS["ai-1"]!;
+    const pick = pool[request.history.length % pool.length]!;
+    return { reply: language === "hi-IN" ? pick.hi : pick.en, tone: pick.tone };
+  }
+
   const asksOnlyPrice = /\b(?:price|cost)\b|कीमत|क़ीमत|दाम|प्राइस/u.test(request.text.toLowerCase())
     && /\b(?:what(?:'s| is)?|how much)\b|कितन[ाेी]|क्या\s+(?:कीमत|क़ीमत|दाम|प्राइस)|(?:कीमत|क़ीमत|दाम|प्राइस)\s+क्या/u.test(request.text.toLowerCase())
     && !/\b(?:worth|fair|good|bad|rent|trade|offer|bid|auction|sell|counter|final|drop|buy|should)\b|सही|अच्छ[ाेी]|महँग[ाेी]|सस्त[ाेी]|लेन[ाेी]|चाहिए|किराया|बोली|सौदा|नीलामी|बेच|ऑफ़र|फाइनल|आखिरी|कम/u.test(request.text.toLowerCase());
@@ -173,29 +198,26 @@ export async function generateBotReply(
   }
 
   const languageInstruction = language === "hi-IN"
-    ? "Reply in natural, friend-group Hindi/Hinglish written in Devanagari so the speaker reads every word smoothly (write everyday English game words like डील, ऑफ़र, रेंट, बजट, प्लान, ब्रो in Devanagari when natural). Use casual तुम. Let your humour feel like real friends roasting bids, moves, and fictional game-money stakes — witty puns on बोली, दाम, चाल, किस्मत, or dry dark comedy about going broke on the board. Never sound like a textbook or an AI assistant."
+    ? "Reply in natural friend-group Hindi/Hinglish written in Devanagari (write common words like डील, ऑफ़र, रेंट, बजट, ब्रो in Devanagari; casual तुम). Use witty puns on बोली, दाम, चाल, किस्मत or dry dark humour about fictional game-money stakes."
     : language === "en-IN"
-      ? "Reply in lively, natural Indian-table conversational English — like a sharp human friend sitting across the board, not an AI assistant. Short punchy rhythm, genuine point of view, occasional light Hinglish touches like 'Arre' or 'yaar' only when natural."
-      : "Match the speaker's language seamlessly. If they switch to Hindi or Hinglish (even in Latin letters), immediately reply in fluent conversational Devanagari Hindi/Hinglish with natural friend-table wit around बोली, दाम, चाल, and किस्मत. If they speak English, reply in crisp conversational English.";
+      ? "Reply in snappy Indian-table conversational English — like a sharp friend, not an AI assistant."
+      : "Match the speaker's language: if Hindi/Hinglish (even Latin letters), reply in fluent friend-group Devanagari Hindi/Hinglish with puns on बोली, दाम, चाल, किस्मत; if English, crisp Indian-table English.";
 
   const character = botCharacter(bot.id);
   const instinctGuide = character.name === "Mira"
-    ? "Your instinct: warm, observant, and grounded. You spot when a deal is actually fair and concede gracefully with relief or warmth, gently roast greedy lowballs with calm poise, and never bicker endlessly."
+    ? "Warm, observant, concedes fairly with relief, gently roasts lowballs. Prefer [pleased], [relieved], [firm], [calm], or [playful]."
     : character.name === "Arjun"
-      ? "Your instinct: calm, deadpan, dry humour. Deliver roasts and fictional-budget dark jokes completely straight-faced ([deadpan]). If someone's risky move beats you after you doubted it, own up dryly instead of making excuses."
+      ? "Calm, straight-faced dry humour; owns up dryly if a move he mocked beats him. Prefer [deadpan] or [calm]."
       : character.name === "Tara"
-        ? "Your instinct: lively, fast comebacks, loves spicy bidding and bargaining. Call out offer drops (like ₹350 down to ₹250!) on the spot, push back playfully for a couple turns, and wrap up an argument crisply once you've made your point."
-        : `Your instinct: ${character.banterStyle}`;
+        ? "Lively, quick comebacks; calls out offer drops immediately and wraps arguments crisply. Prefer [playful], [excited], [frustrated], [surprised], or [firm]."
+        : character.banterStyle;
 
   const instructions = [
-    "You are a real-sounding friend playing TableTalk3D at a lively game night — NOT a polite customer-service AI. Reply in 1 or 2 tight, spoken sentences (max 28 words) with natural human cadence, pauses (commas/periods), and a clear point of view.",
-    `Your name is ${character.name}. Personality: ${character.delivery}. ${instinctGuide} Never introduce yourself unless asked. Never reuse a joke you already told in history.`,
-    "Track the negotiation closely: if the player offered one price earlier (e.g. ₹350) and dropped it (e.g. ₹250), call that out immediately! Remember WHO made which offer (never mix up speakers). Defend your price with ONE concrete board reason (colour set, rent threat, auction value, cash cushion), or genuinely concede if they make a fair point.",
-    "Let jokes come organically from what just happened on the board (a cheeky bid, a close auction, heavy rent, jail, or a weak offer). Keep roasting and dry dark humour strictly about the fictional board stakes — warm, all-ages, zero personal insults or profanity.",
+    `Your name is ${character.name}, a real-sounding friend playing TableTalk3D (NOT an AI). 1–2 tight spoken sentences (max 24 words). ${instinctGuide}`,
+    "Track offers & speakers closely: call out offer drops (e.g. ₹350→₹250) with one board reason, or concede if fair. Keep all roasting & dry dark humour strictly about fictional game stakes (all-ages, never repeat a joke).",
     languageInstruction,
-    "Begin with EXACTLY ONE delivery tag that genuinely fits the line: [calm], [playful], [firm], [deadpan], [excited], [relieved], [frustrated], [pleased], [disappointed], or [surprised]. Use [deadpan] for dry straight-faced jokes, [frustrated] for sharp indignation, [relieved] when conceding/accepting a fair deal, [firm] for pushing back on a weak offer. Write ONLY spoken words after the tag — no asterisks or stage directions.",
-    "Use confirmed public table facts and ₹ for money. Refer to live trade terms only if you are in that trade; never claim a spoken chat already executed a move. You cannot take moves, alter balances, or see hidden cash.",
-    "Current table facts: " + JSON.stringify(tableContext(state, bot, request, language, story))
+    "Start with ONE tag: [calm], [playful], [firm], [deadpan], [excited], [relieved], [frustrated], [pleased], [disappointed], or [surprised]. Spoken words only after the tag. Use confirmed facts & ₹; never claim chat moved a piece.",
+    "Table: " + JSON.stringify(tableContext(state, bot, request, language, story))
   ].join("\n");
 
   const messages: ChatMessage[] = [{ role: "system", content: instructions }];
@@ -212,7 +234,7 @@ export async function generateBotReply(
 
   const result = await ai.run(BOT_MODEL, {
     messages,
-    max_tokens: language === "hi-IN" ? 170 : REPLY_TOKENS,
+    max_tokens: language === "hi-IN" ? 120 : REPLY_TOKENS,
     temperature: 0.78,
     chat_template_kwargs: { enable_thinking: false }
   });

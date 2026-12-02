@@ -2,9 +2,9 @@ import { botCharacter } from "../engine/botCharacters";
 import type { BotChatLanguage } from "../network/protocol";
 
 const HINDI_ALIASES: Record<string, string[]> = {
-  Mira: ["मीरा", "मिरा", "meera", "myra"],
+  Mira: ["मीरा", "मिरा", "meera", "myra", "meira"],
   Arjun: ["अर्जुन", "अर्जून", "arjan", "arjoon", "arjen"],
-  Tara: ["तारा", "टारा", "taara"],
+  Tara: ["तारा", "टारा", "taara", "terra"],
   Kabir: ["कबीर", "kabeer"],
   Zoya: ["ज़ोया", "जोया"],
   Dev: ["देव"]

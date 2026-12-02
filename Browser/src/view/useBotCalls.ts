@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { BotChatLanguage } from "../network/protocol";
 
-const END_OF_SPEECH_PAUSE_MS = 650;
-const INTERIM_FALLBACK_PAUSE_MS = 1_300;
+const END_OF_SPEECH_PAUSE_MS = 180;
+const INTERIM_FALLBACK_PAUSE_MS = 720;
 
 // Universal 16kHz PCM WAV VAD & barge-in thresholds (works identically on Edge, Chrome, Firefox, Safari).
 const TARGET_SAMPLE_RATE = 16_000;
-const PREROLL_MS = 480;
+const PREROLL_MS = 300;
 const VAD_START_RMS = 0.011;
 const VAD_KEEP_RMS = 0.008;
-const VAD_SILENCE_STOP_MS = 720;
-const VAD_MAX_CLIP_MS = 9_500;
+const VAD_SILENCE_STOP_MS = 420;
+const VAD_MAX_CLIP_MS = 9_000;
 const VAD_MIN_LOUD_FRAMES = 2;
 const BARGE_IN_RMS = 0.068;
 const BARGE_IN_FRAMES = 4;
@@ -287,6 +287,7 @@ export function useBotCalls(
     let capturing = false;
     let capturedChunks: Float32Array[] = [];
     let loudFrames = 0;
+    let lastLoudChunkIndex = 0;
     let speechStartedAt = 0;
     let lastLoudAt = 0;
     let transcribing = false;
@@ -313,16 +314,18 @@ export function useBotCalls(
       capturing = false;
       capturedChunks = [];
       loudFrames = 0;
+      lastLoudChunkIndex = 0;
       latestSpeaking.current?.(false);
     };
 
     const flushClip = () => {
-      const chunksToSend = capturedChunks;
+      // Trim trailing dead-air frames (keep ~85ms natural tail) so WAV uploads stay small and STT decodes faster.
+      const trimmedChunks = capturedChunks.slice(0, Math.min(capturedChunks.length, lastLoudChunkIndex + 3));
       const validFrames = loudFrames;
       resetCapture();
       if (!active || pausedRef.current || !useWhisperFallback || !latestTranscribe.current) return;
-      if (validFrames < VAD_MIN_LOUD_FRAMES || !chunksToSend.length) return;
-      const base64 = encodePcmWavBase64(chunksToSend, TARGET_SAMPLE_RATE);
+      if (validFrames < VAD_MIN_LOUD_FRAMES || !trimmedChunks.length) return;
+      const base64 = encodePcmWavBase64(trimmedChunks, TARGET_SAMPLE_RATE);
       if (base64.length < 700 || base64.length > 335_000) return;
       transcribing = true;
       void latestTranscribe.current(base64, locale)
@@ -378,6 +381,7 @@ export function useBotCalls(
           capturing = true;
           capturedChunks = [...preRoll];
           loudFrames = 1;
+          lastLoudChunkIndex = capturedChunks.length - 1;
           speechStartedAt = now;
           lastLoudAt = now;
           latestSpeaking.current?.(true);
@@ -386,6 +390,7 @@ export function useBotCalls(
         capturedChunks.push(pcm16k);
         if (rms >= VAD_KEEP_RMS) {
           loudFrames += 1;
+          lastLoudChunkIndex = capturedChunks.length - 1;
           lastLoudAt = now;
         }
         if (now - lastLoudAt >= VAD_SILENCE_STOP_MS || now - speechStartedAt >= VAD_MAX_CLIP_MS) {

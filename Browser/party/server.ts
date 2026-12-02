@@ -277,13 +277,13 @@ export class GameRoom extends Server<Env> {
     }
     const now = Date.now();
     const prev = this.lastTranscribeAt.get(sender.id) ?? 0;
-    if (now - prev < 900) {
+    if (now - prev < 550) {
       empty();
       return;
     }
     this.lastTranscribeAt.set(sender.id, now);
     try {
-      const { text, language } = await transcribeVoiceClip(ai, request);
+      const { text, language } = await transcribeVoiceClip(ai, request, this.room.state.botLanguage);
       if (sender.readyState === 1) {
         this.send(sender, { type: "voice_transcript", requestId: request.requestId, text, language });
       }
