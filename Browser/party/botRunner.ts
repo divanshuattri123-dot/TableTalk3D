@@ -17,6 +17,12 @@ export function botThinkDelay(previous:GameState|undefined,state:GameState,varia
   // An automatic roll can expire a human's claim before they can act on their phone.
   const consideringTrade = state.phase === "awaitingTradeResponse" && state.players.some(player =>
     player.id === state.pendingTrade?.toPlayerId && player.botLevel === "pro");
-  const minimum = humanRentClaim ? 6000 : consideringTrade ? 1650 : 900;
+  const wanted = state.gangster?.wanted, demand = wanted?.demand;
+  const humanRansomReply = state.phase === "awaitingDebt" && demand && state.debts?.[0]?.playerId === wanted?.playerId &&
+    demand.id !== previous?.gangster?.wanted?.demand?.id &&
+    state.players.some(player => player.id === wanted?.playerId && player.bot) &&
+    state.players.some(player => player.id === demand.targetId && !player.bot && !player.bankrupt);
+  // Give the human a chance to answer before an AI liquidates or declares bankruptcy.
+  const minimum = humanRansomReply ? 10000 : humanRentClaim ? 6000 : consideringTrade ? 1650 : 900;
   return Math.min(14000,Math.max(minimum,animation+450))+variation;
 }

@@ -21,6 +21,19 @@ it('does not expose or advance an AI decision whose checkpoint failed',async()=>
   const next=await room.apply(chooseBotAction);expect(next.lastRoll?.playerId).toBe('ai-1');expect(next.notice).toBeUndefined();
 });
 
+it("gives a human time to answer an AI Gangster while the AI settles debt", async () => {
+  const { room } = await setup();
+  const wanted = { playerId:"ai-1", captures:{}, demandRounds:[1], refused:[], warrantVotes:[],
+    demand:{ id:42, targetId:"human", propertyId:3, amount:120, lastTurn:1 } };
+  const after = {
+    ...room.state, phase:"awaitingDebt" as const,
+    debts:[{ playerId:"ai-1", creditorId:"bank", amount:100, reason:"test" }],
+    gangster:{ qualifying:{}, used:["ai-1"], wanted }
+  };
+  expect(botThinkDelay(room.state, after)).toBeGreaterThanOrEqual(10000);
+  expect(botThinkDelay(after, after)).toBeLessThan(10000);
+});
+
 it("keeps an automatic roll from expiring a human rent claim immediately", async () => {
   const { room } = await setup();
   const state = {

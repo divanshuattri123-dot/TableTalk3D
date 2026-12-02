@@ -107,6 +107,26 @@ describe("Gangster comeback",()=>{
     expect(p(s, "a").cash).toBe(1800);
   });
 
+  it("lets an AI debtor become the Gangster and try a ransom before going bankrupt", () => {
+    const match = deed(room(), 39, "c", 5);
+    let state: GameState = {
+      ...cash(match, "b", { cash: -200, bot: true, botLevel: "pro" }),
+      phase: "awaitingDebt",
+      debtResumePhase: "awaitingRoll",
+      debts: [{ playerId:"b", creditorId:"a", amount:200, reason:"rent", rent:true }]
+    };
+    expect(state.activePlayerId).toBe("a");
+    const activate = nextBotAction(state)!;
+    expect(activate).toMatchObject({ type:"GANGSTER_ACTIVATE", playerId:"b" });
+    state = act(state, activate);
+    const demand = nextBotAction(state)!;
+    expect(demand).toMatchObject({ type:"GANGSTER_DEMAND", playerId:"b", propertyId:39 });
+    state = act(state, demand);
+    state = act(state, { type:"GANGSTER_REPLY", playerId:"c", demandId:state.gangster!.wanted!.demand!.id, pay:true });
+    expect(state.debts).toBeUndefined();
+    expect(state.activePlayerId).toBe("a");
+  });
+
   it("opens the Gangster option when the last owned deed is mortgaged", () => {
     const empty = turn(room(), "b");
     expect(canBecomeGangster(empty, "b")).toBe(false);

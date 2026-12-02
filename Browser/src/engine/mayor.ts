@@ -88,6 +88,7 @@ export interface CityDesk {
   higherTax?: true;
   speakerUsedTerm?: number;
   reserveLevyUsed?: true;
+  reserveLevyRound?: number;
   reserveLevyReady?: true;
   proposal?: CityProject & { id?: number; term: number; votes: string[] };
   policy?: CityProject;
@@ -377,7 +378,7 @@ export function cityPolicyAvailable(state: GameState, kind: CityPolicy, district
   if (district !== undefined) return false;
   if (kind === "wealth") {
     const allowed = desk.office
-      ? !(desk.policy?.kind === "wealth" && desk.policy.expiresRound === desk.round)
+      ? desk.reserveLevyRound !== desk.round && !(desk.policy?.kind === "wealth" && desk.policy.expiresRound === desk.round)
       : !desk.reserveLevyUsed;
     const ready = state.players.some(player => player.cashHidden)
       ? Boolean(desk.reserveLevyReady)
@@ -522,6 +523,8 @@ export function projectCityState(state: GameState, seatId?: string): GameState {
   const reserveLevyReady = desk.mayorId === ownKey && cityPolicyAvailable(state, "wealth") ? true : undefined;
   const auction = projectAuction(state.auction, ownKey);
   const suspendedAuction = projectAuction(state.suspendedAuction, ownKey);
+  const debts = state.debts?.map(debt => ownKey === debt.playerId || ownKey === debt.creditorId
+    ? debt : { ...debt, amount: undefined });
   const lowestWorthId = state.gangster && !state.gangster.wanted
     ? (state.players.some(player => player.cashHidden)
       ? Object.keys(state.gangster.qualifying)[0]
@@ -534,6 +537,7 @@ export function projectCityState(state: GameState, seatId?: string): GameState {
   const { taxDeposited: _taxDeposited, reserveLevyReady: _reserveLevyReady, ...visibleDesk } = desk;
   return {
     ...state, players,
+    ...(debts ? { debts } : {}),
     ...(auction !== state.auction ? { auction } : {}),
     ...(suspendedAuction !== state.suspendedAuction ? { suspendedAuction } : {}),
     ...(gangster ? { gangster } : {}),

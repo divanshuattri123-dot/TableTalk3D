@@ -134,6 +134,29 @@ describe("City Hall funds",()=>{
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
   });
 
+  it("keeps this round’s reserve levy spent after the Mayor switches projects", () => {
+    let state = player(player(room(), "b", { cash: 4800 }), "c", { cash: 500 });
+    const propose = (policy: "wealth" | "rent-relief") => ({
+      type: "CITY_PROPOSE", playerId: "a", term: 1, policy,
+      ...(policy === "rent-relief" ? { district: "brown" as const } : {})
+    } as const);
+
+    state = apply(state, propose("wealth"));
+    expect(cash(state,"b")).toBe(4500);
+    // Simulate loading a room that applied its levy before it tracked the spend separately.
+    const { reserveLevyRound, ...savedDesk } = state.mayor!;
+    state = apply({ ...state, mayor: savedDesk }, propose("rent-relief"));
+    expect(state.mayor!.reserveLevyRound).toBe(state.mayor!.round);
+    expect(cityPolicyAvailable(projectCityState(state,"a"),"wealth")).toBe(false);
+    const repeated = reduceGame(state, propose("wealth"));
+    expect(repeated.notice).toContain("available city project");
+    expect(cash(repeated,"b")).toBe(4500);
+
+    state = advanceCityRound(state);
+    expect(cityPolicyAvailable(projectCityState(state,"a"),"wealth")).toBe(true);
+    expect(cash(apply(state, propose("wealth")),"b")).toBe(4200);
+  });
+
   it("escalates each reporter's Mayor report fee by 50% per report (guilty or clean) and handles dual debt cleanly", () => {
     let s = room();
     // Report #1 (clean): ₹200
@@ -159,6 +182,8 @@ describe("City Hall funds",()=>{
     s = report(s, "b", "a");
     expect(s.phase).toBe("awaitingDebt");
     expect(s.debts?.map(d => [d.playerId, d.amount])).toEqual([["b", 125], ["a", 230]]);
+    expect(s.eventLog[0]?.text).toContain("₹675 filing fee");
+    expect(s.eventLog[0]?.text).not.toContain("paid");
     expect(nextReportFee(s.mayor!.finance!, "b")).toBe(1013);
     // Player c still starts at ₹200 independently
     expect(nextReportFee(s.mayor!.finance!, "c")).toBe(200);
@@ -198,9 +223,15 @@ describe("City Hall funds",()=>{
     expect(projectCityState(s,"a").players.find(p=>p.id==="a")?.cashHidden).toBeUndefined();
     expect(projectCityState(s,"b").players.find(p=>p.id==="a")).toMatchObject({cash:0,cashHidden:true});
     expect(projectCityState(s,undefined).players.find(p=>p.id==="a")).toMatchObject({cash:0,cashHidden:true});
+    expect(projectCityState(s,"a").debts?.[0]?.amount).toBe(200);
     expect(projectCityState(s,"b").debts?.[0]).toMatchObject({playerId:"a",amount:200});
-    const bAsMayor={...s,mayor:{...s.mayor!,mayorId:"b"}};
-    expect(mayorCanGrantLoan(projectCityState(bAsMayor,"b"),"a",200)).toBe(true);
+    for (const viewer of ["c", undefined]) {
+      const wireState = JSON.parse(JSON.stringify(projectCityState(s, viewer)));
+      expect(wireState.debts[0]).toMatchObject({ playerId: "a", creditorId: "b" });
+      expect(wireState.debts[0]).not.toHaveProperty("amount");
+    }
+    const cAsMayor={...s,mayor:{...s.mayor!,mayorId:"c"}};
+    expect(mayorCanGrantLoan(projectCityState(cAsMayor,"c"),"a",200)).toBe(true);
   });
 
   it("hides rival balances, auction backing lists, gangster qualification, and levy targets across views",()=>{

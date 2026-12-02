@@ -397,8 +397,9 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       return { type:"GANGSTER_REPLY", playerId:target.id, demandId:demand.id,
         pay: risk >= demand.amount && spendable(s,target) - demand.amount >= reserve };
     }
-    if (gangsterStable(s)) {
-      const active = bot(s.activePlayerId);
+    const stable = gangsterStable(s);
+    const actor = bot(stable ? s.activePlayerId : s.phase === "awaitingDebt" ? s.debts?.[0]?.playerId : undefined);
+    if (stable) {
       const officer = bot(arrestOfficer(s)?.id);
       if (wanted && officer && canAttemptArrest(s, officer.id) &&
         (mustAttemptArrest(s, officer.id) || Object.keys(wanted.captures).length > 0 && spendable(s,officer) >= 125)) {
@@ -408,30 +409,29 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
         const voter = warrantVoters(s).find(player => player.bot && !wanted.warrantVotes.includes(player.id));
         if (voter) return { type:"GANGSTER_WARRANT", playerId:voter.id, wantedId:wanted.playerId };
       }
-      if (active && canBecomeGangster(s, active.id) && gangsterDeeds(s).length &&
-        (hasOnlyMortgagedDeeds(s, active.id) || active.cash < 500 || desk.round >= 3 && active.cash < 900)) {
-        return { type:"GANGSTER_ACTIVATE", playerId:active.id };
+    }
+    if (actor && canBecomeGangster(s, actor.id) &&
+      (hasOnlyMortgagedDeeds(s, actor.id) || actor.cash < 500 || desk.round >= 3 && actor.cash < 900) &&
+      gangsterDeeds(s).some(id => s.properties[id]?.ownerId !== actor.id && rentAtRisk(id) > 0)) {
+      return { type:"GANGSTER_ACTIVATE", playerId:actor.id };
+    }
+    if (wanted && actor?.id === wanted.playerId) {
+      if (canDemand(s, actor.id)) {
+        const choice = gangsterDeeds(s).map(propertyId => ({ propertyId, risk: rentAtRisk(propertyId) }))
+          .filter(({propertyId, risk}) => risk > 0 && gangsterDemandTarget(s,propertyId))
+          .sort((a,b) => b.risk - a.risk)[0];
+        if (choice) {
+          const amount = Math.max(10, Math.min(350, Math.floor(choice.risk * 0.55 / 5) * 5));
+          return { type:"GANGSTER_DEMAND", playerId:actor.id, propertyId:choice.propertyId, amount };
+        }
       }
-      if (wanted && active?.id === wanted.playerId) {
-        if (canDemand(s, active.id)) {
-          const choice = gangsterDeeds(s).flatMap(propertyId => {
-            const targetId = gangsterDemandTarget(s,propertyId);
-            const risk = rentAtRisk(propertyId);
-            return targetId && risk > 0 ? [{ propertyId, risk, targetId }] : [];
-          }).sort((a,b) => b.risk - a.risk)[0];
-          if (choice) {
-            const amount = Math.max(10, Math.min(350, Math.floor(choice.risk * 0.55 / 5) * 5));
-            return { type:"GANGSTER_DEMAND", playerId:active.id, propertyId:choice.propertyId, amount };
-          }
-        }
-        if (canGangsterTravel(s,active.id)) {
-          const board = getBoard(s.boardSize,s.city).filter(isPurchasableTile);
-          const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && cityPrice(s,"deeds",tile.price).price <= spendable(s,active) - 100)
-            .sort((a,b)=>b.price-a.price)[0];
-          const safe = board.find(tile => s.properties[tile.position]?.ownerId === active.id || capturedBy(s,tile.position) === active.id);
-          const target = purchase ?? (active.cash < 450 ? safe : undefined);
-          if (target) return { type:"GANGSTER_TRAVEL", playerId:active.id, propertyId:target.position };
-        }
+      if (canGangsterTravel(s,actor.id)) {
+        const board = getBoard(s.boardSize,s.city).filter(isPurchasableTile);
+        const purchase = board.filter(tile => !s.properties[tile.position]?.ownerId && cityPrice(s,"deeds",tile.price).price <= spendable(s,actor) - 100)
+          .sort((a,b)=>b.price-a.price)[0];
+        const safe = board.find(tile => s.properties[tile.position]?.ownerId === actor.id || capturedBy(s,tile.position) === actor.id);
+        const target = purchase ?? (actor.cash < 450 ? safe : undefined);
+        if (target) return { type:"GANGSTER_TRAVEL", playerId:actor.id, propertyId:target.position };
       }
     }
   }
@@ -628,7 +628,7 @@ export function nextBotAction(s: GameState, dice: Dice = [1, 2],
       : targets[0];
     const tile=getPurchasableTile(target??a.propertyId,s.boardSize);
     const complete=tile?.kind==='property'&&colorGroupTiles(tile.group,s.boardSize).every(t=>t.position===tile.position||s.properties[t.position]?.ownerId===p.id);
-    const credit=auctionCredit(a,p.id);
+    const credit=cityLoanBalance(s,p.id) ? 0 : auctionCredit(a,p.id);
     const reserve = strategy ? strategicReserve(s, p, strategy) : p.botLevel === "pro" ? proReserve(s,p) : style.reserve;
     const cash=spendable(s,p);
     const liquid = strategy ? Math.max(0, cash - reserve) + (cash < reserve ? credit : 0)

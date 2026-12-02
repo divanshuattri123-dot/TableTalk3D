@@ -1631,7 +1631,7 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported, reportCounts, reviews } } };
       if (!amount) return civicEvent(
         makePayment(caseState, id, "bank", reportFee, "to file a Mayor report", "city"),
-        `${player.name} paid ${formatRupees(reportFee)} to report ${playerName(state,target)}. The books were clear.`,
+        `${player.name} filed a report on ${playerName(state,target)} with a ${formatRupees(reportFee)} filing fee. The books were clear.`,
         "policy", { playerId:id, recipientId:target, amount:reportFee }
       );
       const fine = nextMayorFine(finance,target);
@@ -1646,7 +1646,7 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
         : makePayment(afterFee, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city");
       return civicEvent(
         charged,
-        `${player.name} paid ${formatRupees(reportFee)} to report ${playerName(state,target)}. ${playerName(state,target)} was found guilty and ordered to return ${formatRupees(amount)} plus a ${formatRupees(fine)} fine.`,
+        `${player.name} filed a report on ${playerName(state,target)} with a ${formatRupees(reportFee)} filing fee. ${playerName(state,target)} was found guilty and ordered to return ${formatRupees(amount)} plus a ${formatRupees(fine)} fine.`,
         "policy", { playerId:target, recipientId:id, amount:roundRupees(amount + fine) }
       );
     }
@@ -1770,15 +1770,19 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       if (action.policy === "wealth") {
         const levy = reserveLevy(state);
         if (!levy) return reject(state, "Nobody currently qualifies for the Cash Reserve Levy.");
-        const updated: GameState = { ...state, mayor: { ...desk, office: officeState, proposalUsed: true, reserveLevyUsed: true, proposal: undefined, policy: { kind: "wealth", sponsorId: id, expiresRound: desk.round } } };
+        const updated: GameState = { ...state, mayor: { ...desk, office: officeState, proposalUsed: true,
+          reserveLevyUsed: true, reserveLevyRound: desk.round, proposal: undefined,
+          policy: { kind: "wealth", sponsorId: id, expiresRound: desk.round } } };
         return civicEvent(makePayment(updated, levy.playerId, "bank", levy.amount, "for the Mayor's instant Cash Reserve Levy", "city"),
           `Mayor ${player.name} enacted Cash Reserve Levy immediately — ${formatRupees(levy.amount)} collected from ${playerName(state, levy.playerId)}!`,
           "policy", { playerId: levy.playerId, amount: levy.amount });
       }
+      // A saved active levy can predate the dedicated round marker.
+      const reserveLevyRound = desk.policy?.kind === "wealth" && desk.policy.expiresRound === desk.round ? desk.round : desk.reserveLevyRound;
       const enacted = { kind: action.policy, sponsorId: id, district: action.district, expiresRound: desk.round + 1 } as const;
       const openVote = { ...enacted, id: state.nextEventId, term: desk.term, votes: [] as string[] };
       return civicEvent(
-        { ...state, mayor: { ...desk, office: officeState, proposalUsed: true, policy: enacted, proposal: openVote } },
+        { ...state, mayor: { ...desk, office: officeState, proposalUsed: true, reserveLevyRound, policy: enacted, proposal: openVote } },
         `Mayor ${player.name} enacted ${CITY_POLICIES[action.policy]}${action.district ? ` in ${districtName(state, action.district)}` : ""} — active immediately!`,
         "policy", { playerId: id }
       );

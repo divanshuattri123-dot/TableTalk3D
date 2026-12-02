@@ -1,5 +1,5 @@
 import { usesClassicRules } from "../engine/rules";
-import { capturedBy } from "../engine/gangster";
+import { capturedBy, mustAttemptArrest } from "../engine/gangster";
 import { cityPrice } from "../engine/cityFinance";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -42,7 +42,8 @@ export default function BoardStage({ game, shown, target, frame, syncVersion, on
   const current = game.players.find((player) => player.id === decisionPlayerId(game));
   const location = getTile(game.pendingPurchase?.propertyId ?? current?.position ?? 0, game.boardSize, game.city);
   const locationOwner = game.players.find((player) => player.id === game.properties[location.position]?.ownerId);
-  const instruction = game.phase === "awaitingDebt" ? "Settle the negative balance before play continues" : game.phase === "awaitingUtilityRoll" ? "Roll fresh dice for utility rent · no movement" : game.phase === "awaitingMortgageDecision" ? (game.rulesEdition === "hasbro-2025" ? "Keep or redeem received mortgages" : "Choose interest or redemption for received mortgages") : game.phase === "lobby" ? "Invite your friends, then start" : game.phase === "awaitingRoll" ? "Roll the dice" : game.phase === "awaitingBuy" ? "Buy this property or auction it" : game.phase === "awaitingAuction" ? "Open auction · bid or pass" : game.phase === "awaitingTradeResponse" ? "A trade is waiting for an answer" : game.phase === "awaitingMove" ? "Dice rolling…" : game.phase === "gameOver" ? "Game complete" : "Manage your deeds, then end your turn";
+  const requiredArrest = current && mustAttemptArrest(game, current.id);
+  const instruction = requiredArrest ? "Roll the required arrest die in City Hall" : game.phase === "awaitingDebt" ? "Settle the negative balance before play continues" : game.phase === "awaitingUtilityRoll" ? "Roll fresh dice for utility rent · no movement" : game.phase === "awaitingMortgageDecision" ? (game.rulesEdition === "hasbro-2025" ? "Keep or redeem received mortgages" : "Choose interest or redemption for received mortgages") : game.phase === "lobby" ? "Invite your friends, then start" : game.phase === "awaitingRoll" ? "Roll the dice" : game.phase === "awaitingBuy" ? "Buy this property or auction it" : game.phase === "awaitingAuction" ? "Open auction · bid or pass" : game.phase === "awaitingTradeResponse" ? "A trade is waiting for an answer" : game.phase === "awaitingMove" ? "Dice rolling…" : game.phase === "gameOver" ? "Game complete" : "Manage your deeds, then end your turn";
   useGameAudio(game, settings);
   const unityReady = useCallback((ready: boolean) => { onReady(ready); onPlayable(ready); }, [onReady, onPlayable]);
   useEffect(() => { const unity = settings.view === "3d" && settings.renderer === "unity"; if (!unity) onReady(false); onPlayable(!unity); }, [settings.view, settings.renderer, onReady, onPlayable]);
@@ -60,7 +61,7 @@ export default function BoardStage({ game, shown, target, frame, syncVersion, on
     onPanelChange(undefined);
   };
   return <section className="board-stage" aria-label="Interactive table">
-    <div className="play-turn-banner" style={{ "--turn-color": current?.color ?? "#77c5a1" } as CSSProperties}><span className="play-turn-dot" /><div><b>{game.winnerId ? `${game.players.find(player => player.id === game.winnerId)?.name ?? "The last player"} wins!` : current ? `${current.name}${current.id === localId ? " (you)" : ""}${game.debts?.length ? " · debt settlement" : "’s turn"}` : `Room ${game.roomCode}`}</b><span>{current?.bot&&['awaitingRoll','awaitingBuy','awaitingEndTurn'].includes(game.phase)?'Considering the next move…':instruction}</span></div><strong>{game.boardSize}<small>SPACES</small></strong></div>
+    <div className="play-turn-banner" style={{ "--turn-color": current?.color ?? "#77c5a1" } as CSSProperties}><span className="play-turn-dot" /><div><b>{game.winnerId ? `${game.players.find(player => player.id === game.winnerId)?.name ?? "The last player"} wins!` : current ? `${current.name}${current.id === localId ? " (you)" : ""}${game.debts?.length ? " · debt settlement" : "’s turn"}` : `Room ${game.roomCode}`}</b><span>{!requiredArrest && current?.bot&&['awaitingRoll','awaitingBuy','awaitingEndTurn'].includes(game.phase)?'Considering the next move…':instruction}</span></div><strong>{game.boardSize}<small>SPACES</small></strong></div>
     <div className="table-toolbar" aria-label="Table tools">
       <button type="button" aria-expanded={preferences} onClick={() => setPreferences(!preferences)} aria-label="Game settings">⚙ <span>Settings</span></button>
     </div>
