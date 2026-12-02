@@ -1,11 +1,14 @@
-/* PUBG Mobile-inspired compact team audio dock crafted for TableTalk3D's warm board palette. */
+/* PUBG Mobile-inspired compact team audio dock crafted for TableTalk3D's warm board palette.
+ * Positioned along the open mid-left edge (or bottom-left thumb zone on touch tables) so it never
+ * overlaps the turn banner, dice roll readout, live player seats, landing ribbon, or controls. */
 .voice-channel-dock {
   position: fixed;
   z-index: 38;
-  top: max(136px, calc(env(safe-area-inset-top) + 122px));
+  top: 50%;
   left: max(18px, env(safe-area-inset-left));
+  transform: translateY(-50%);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   pointer-events: none;
 }
@@ -127,24 +130,20 @@
   50% { box-shadow: 0 0 0 6px #e4a93d22, 0 4px 14px #1d352736; }
 }
 
-/* Mobile touch-table & compact landscape HUD positioning (never overlaps banner, seats, or controls). */
+/* Mobile touch-table & compact landscape HUD positioning (thumb-friendly bottom-left, clear of roll readout). */
 .immersive-game.touch-table .voice-channel-dock {
-  top: max(58px, calc(env(safe-area-inset-top) + 52px));
+  top: auto;
+  bottom: max(14px, env(safe-area-inset-bottom));
   left: max(10px, env(safe-area-inset-left));
-}
-
-.immersive-game.touch-table[data-phase="lobby"] .voice-channel-dock {
-  top: max(60px, calc(env(safe-area-inset-top) + 54px));
+  transform: none;
+  align-items: flex-end;
 }
 
 @media (max-width: 700px) and (orientation: portrait) {
   .voice-channel-dock {
-    top: max(172px, calc(env(safe-area-inset-top) + 162px));
+    top: 50%;
     left: max(10px, env(safe-area-inset-left));
-  }
-
-  .immersive-game[data-phase="lobby"] .voice-channel-dock {
-    top: max(108px, calc(env(safe-area-inset-top) + 98px));
+    transform: translateY(-50%);
   }
 
   .voice-hud-btn {
@@ -158,12 +157,16 @@
 
 @media (orientation: landscape) and (max-height: 600px) {
   .voice-channel-dock {
-    top: max(106px, calc(env(safe-area-inset-top) + 98px));
+    top: 50%;
     left: max(10px, env(safe-area-inset-left));
+    transform: translateY(-50%);
   }
 
   .immersive-game.touch-table .voice-channel-dock {
-    top: max(58px, calc(env(safe-area-inset-top) + 52px));
+    top: auto;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    transform: none;
+    align-items: flex-end;
   }
 
   .voice-hud-btn {
