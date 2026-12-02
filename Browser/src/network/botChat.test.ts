@@ -51,6 +51,9 @@ describe("bot conversation", () => {
     const price = readBotChat({ ...hindi, text: "तारा, मरीन ड्राइव की कीमत क्या है?" })!;
     await expect(generateBotReply({run}, state, bot, price)).resolves.toBe("उसकी कीमत 400 रुपये है।");
     expect(run).toHaveBeenCalledTimes(2);
+    const interrupted = "मैं पहले सस्ती जगहें खरीदती हूँ। बाकी पैसे किराये के लिए रखती हूँ। अगर मैं आगे";
+    await expect(generateBotReply({ run: async () => ({ response: interrupted }) }, state, bot, hindi))
+      .resolves.toBe("मैं पहले सस्ती जगहें खरीदती हूँ। बाकी पैसे किराये के लिए रखती हूँ।");
     expect(hindiInput.messages[0]?.content).toContain("Your name is Mira");
   });
 });

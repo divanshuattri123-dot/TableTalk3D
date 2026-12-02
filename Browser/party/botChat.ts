@@ -65,6 +65,16 @@ function tableContext(state: GameState, bot: Player, request: BotChatRequest, la
   };
 }
 
+function finishSpokenReply(reply: string, cutOff: boolean) {
+  const ends = [...reply.matchAll(/[.!?।॥…]+["'”’)]*(?=\s|$)/gu)]
+    .map(match => match.index + match[0].length).filter(end => end > 12);
+  if (ends.length) {
+    const end = ends[1] && ends[1] < 180 ? ends[1] : ends[0];
+    return reply.slice(0, end).trim();
+  }
+  return cutOff ? "" : reply;
+}
+
 export async function generateBotReply(ai: BotChatModel, state: GameState, bot: Player, request: BotChatRequest) {
   const language = request.language ?? (hindiText(request.text) ? "hi-IN" : undefined);
   const asksOnlyPrice = /\b(?:price|cost)\b|कीमत|क़ीमत|दाम|प्राइस/u.test(request.text.toLowerCase())
@@ -84,7 +94,7 @@ export async function generateBotReply(ai: BotChatModel, state: GameState, bot: 
     : language === "en-IN" ? "Reply in fluent, conversational English, even if the question is in another language." : "Use the language of the question when you can.";
   const character = botCharacter(bot.id);
   const instructions = [
-    "You are an AI player talking at a friendly all-ages TableTalk3D board-game table. Reply as someone at the table would talk. Use natural pauses and one or two short sentences in plain text. Speak directly and vary your phrasing. For simple factual questions such as a price, answer directly and stop. Do not invent game rules, available moves, or things another player can afford. You can answer questions outside the game, too.",
+    "You are an AI player talking at a friendly all-ages TableTalk3D board-game table. Reply as someone at the table would talk. Use one or two complete sentences in plain text, at most 28 words. Use natural pauses and stop after answering. Speak directly and vary your phrasing. For simple factual questions such as a price, answer directly and stop. Do not invent game rules, available moves, or things another player can afford. You can answer questions outside the game, too.",
     `Your name is ${character.name}. Your delivery is ${character.delivery}. Let that come through naturally without introducing yourself unless asked. Light teasing about bold bids, dice luck or board moves fits a friendly game. Keep it playful and never attack the person.`,
     languageInstruction,
     "Follow the recent conversation when someone asks what we just discussed or refers to it, that, or a previous deal. Use the current table facts for claims about this match and use rupees (₹) for in-game money. You cannot take moves, make binding offers, change money, see private balances, access personal data, or use tools. You can discuss a possible deal. Tell players that any actual offer or move must be made using the board controls. If you lack a fact about the game, say so.",
@@ -98,11 +108,12 @@ export async function generateBotReply(ai: BotChatModel, state: GameState, bot: 
   messages.push({ role: "user", content: request.text });
   const result = await ai.run(BOT_MODEL, { messages, max_tokens: language === "hi-IN" ? 160 : REPLY_TOKENS, temperature: 0.55 });
   const completion = result && typeof result === "object"
-    ? result as { choices?: { message?: { content?: unknown } }[]; response?: unknown }
+    ? result as { choices?: { message?: { content?: unknown }; finish_reason?: string }[]; response?: unknown }
     : undefined;
   // The provider may JSON-decode a numeric response, while the message still contains the original text.
-  const reply = cleanText(completion?.choices?.[0]?.message?.content, BOT_REPLY_LIMIT)
-    || cleanText(completion?.response, BOT_REPLY_LIMIT);
-  if (!reply) throw new Error("No bot reply");
+  const choice = completion?.choices?.[0];
+  const text = cleanText(choice?.message?.content, BOT_REPLY_LIMIT) || cleanText(completion?.response, BOT_REPLY_LIMIT);
+  const reply = finishSpokenReply(text, choice?.finish_reason === "length");
+  if (!reply) throw new Error("No complete bot reply");
   return reply;
 }
