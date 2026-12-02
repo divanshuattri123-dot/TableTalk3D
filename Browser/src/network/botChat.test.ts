@@ -13,6 +13,10 @@ describe("bot conversation", () => {
       ]
     });
     expect(request?.text).toHaveLength(320);
+    const typed = { type: "bot_chat", requestId: "q2", botId: "ai-1", text: "Tell me the price" };
+    expect(readBotChat({ ...typed, language: "hi-IN" })?.language).toBe("hi-IN");
+    expect(readBotChat({ ...typed, language: "en-IN" })?.language).toBe("en-IN");
+    expect(readBotChat({ ...typed, language: "other" })?.language).toBeUndefined();
     expect(request?.history.map(item => item.question)).toEqual(["Discuss auctions", "Why?"]);
     expect(readBotChat({ type: "bot_chat", requestId: "q2", botId: "ai-1", text: "  " })).toBeUndefined();
   });
@@ -38,5 +42,15 @@ describe("bot conversation", () => {
     expect(state.eventLog.some(e=>e.text.includes(request.text))).toBe(false);
     const numericReply = { response: 42, choices: [{ message: { content: "42" } }] };
     await expect(generateBotReply({ run: async () => numericReply }, state, bot, request)).resolves.toBe("42");
+
+    const hindi = readBotChat({ ...request, text: "मरीन ड्राइव के बारे में बताओ", history: [], language: "hi-IN" })!;
+    await generateBotReply({ run }, state, bot, hindi);
+    const [, hindiInput] = run.mock.calls[1]!;
+    expect(hindiInput.messages[0]?.content).toContain("written in Devanagari");
+    expect(hindiInput.messages[0]?.content).toContain('"name":"Marine Drive","price":400');
+    const price = readBotChat({ ...hindi, text: "तारा, मरीन ड्राइव की कीमत क्या है?" })!;
+    await expect(generateBotReply({run}, state, bot, price)).resolves.toBe("उसकी कीमत 400 रुपये है।");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(hindiInput.messages[0]?.content).toContain("Your name is Mira");
   });
 });

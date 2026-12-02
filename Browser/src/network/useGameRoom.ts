@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import PartySocket from "partysocket";
 import type { GameAction, GameState, PlayerInput } from "../engine/types";
 import { BOT_CHAT_CONTEXT_TURNS, BOT_QUESTION_LIMIT } from "./protocol";
-import type { BotChatEntry, ConnectionState } from "./protocol";
+import type { BotChatEntry, BotChatLanguage, ConnectionState, VoiceClientMessage, VoiceServerMessage } from "./protocol";
 import { RoomConnection } from "./roomConnection";
 import { roomAddress } from "./address";
 
@@ -15,6 +15,8 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [error, setError] = useState<string>();
   const [botChatAvailable, setBotChatAvailable] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const voiceListeners = useRef(new Set<(message: VoiceServerMessage) => void>());
   const [botChatEntries, setBotChatEntries] = useState<BotChatEntry[]>([]);
   const [botChatPending, setBotChatPending] = useState(false);
   const [botChatError, setBotChatError] = useState<string>();
@@ -33,7 +35,7 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
   useEffect(() => {
     if (!roomCode) return;
     setGame(undefined); setError(undefined); setConnection("connecting");
-    setBotChatAvailable(false); setBotChatEntries([]); setBotChatPending(false); setBotChatError(undefined);
+    setVoiceAvailable(false); setBotChatAvailable(false); setBotChatEntries([]); setBotChatPending(false); setBotChatError(undefined);
     entriesRef.current = [];
     const socket = new PartySocket({ ...roomAddress(import.meta.env.VITE_PARTYKIT_HOST, window.location, import.meta.env.DEV), room: roomCode, party: "main",
       maxRetries: Infinity, minReconnectionDelay: 750, maxReconnectionDelay: 8_000,
@@ -51,6 +53,8 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
       },
       error: setError,
       botChatAvailable: setBotChatAvailable,
+      voiceAvailable: setVoiceAvailable,
+      voiceMessage: message => voiceListeners.current.forEach(listener => listener(message)),
       botChatReply: entry => {
         if (!entriesRef.current.some(previous => previous.requestId === entry.requestId)) {
           entriesRef.current = [...entriesRef.current.slice(-19), entry];
@@ -83,13 +87,19 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
   }, [session?.player.color, session?.player.id, session?.player.name, roomCode, finishBotChat]);
   const sendAction = useCallback((action: GameAction) => linkRef.current?.sendAction(action) ?? false, []);
   const reconnect = useCallback(() => linkRef.current?.retry(), []);
-  const sendBotChat = useCallback((botId: string, question: string) => {
+  const sendVoice = useCallback((message: VoiceClientMessage) => linkRef.current?.sendVoice(message) ?? false, []);
+  const subscribeVoice = useCallback((listener: (message: VoiceServerMessage) => void) => {
+    const listeners = voiceListeners.current;
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, []);
+  const sendBotChat = useCallback((botId: string, question: string, language?: BotChatLanguage) => {
     const text = [...question.trim()].slice(0, BOT_QUESTION_LIMIT).join("");
     if (!text || requestRef.current) return false;
     const requestId = globalThis.crypto?.randomUUID?.() ?? `chat-${Date.now()}-${++chatSequence.current}`;
-    const history = entriesRef.current.filter(entry => entry.botId === botId).slice(-BOT_CHAT_CONTEXT_TURNS)
+    const history = entriesRef.current.filter(entry => entry.botId === botId && entry.question).slice(-BOT_CHAT_CONTEXT_TURNS)
       .map(({ question, reply }) => ({ question, reply }));
-    if (!linkRef.current?.sendBotChat({ type: "bot_chat", requestId, botId, text, history })) {
+    if (!linkRef.current?.sendBotChat({ type: "bot_chat", requestId, botId, text, history, language })) {
       setBotChatError("The AI conversation will be available when the table reconnects.");
       return false;
     }
@@ -100,5 +110,5 @@ export function useGameRoom(session: Session | undefined, previewRoomCode = "") 
     return true;
   }, [finishBotChat]);
   return { game: game?.roomCode === roomCode ? game : undefined, connection, error, sendAction, reconnect,
-    botChatAvailable, botChatEntries, botChatError, botChatPending, sendBotChat };
+    botChatAvailable, botChatEntries, botChatError, botChatPending, sendBotChat, voiceAvailable, sendVoice, subscribeVoice };
 }

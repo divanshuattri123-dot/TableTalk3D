@@ -28,6 +28,7 @@ import { canClassicManage, classicBuildingGroupLocked, classicLiquidationValue, 
 import { makeStartAction } from "./network/startAction";
 import BotLobbyControls from "./view/BotLobbyControls";
 import { BotConversation } from "./view/BotConversation";
+import { useRoomVoice } from "./network/useRoomVoice";
 import TapDice from './view/TapDice';
 import {rollDice} from './network/random';
 import { isPlayerColorTaken, playerColorKey } from "./engine/playerColors";
@@ -322,7 +323,8 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
   const publisher=usePublisher();
   const mobile = useMobileInterface();
   const [lobbyStudio,setLobbyStudio] = useState<"token" | "dice">();
-  const { game, connection, error, sendAction, reconnect, botChatAvailable, botChatEntries, botChatPending, botChatError, sendBotChat } = useGameRoom(session);
+  const { game, connection, error, sendAction, reconnect, botChatAvailable, botChatEntries, botChatPending, botChatError, sendBotChat, voiceAvailable, sendVoice, subscribeVoice } = useGameRoom(session);
+  const voice = useRoomVoice(voiceAvailable && connection !== "offline" && connection !== "reconnecting", sendVoice, subscribeVoice);
   const [talking, setTalking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [unityReady, setUnityReady] = useState(false);
@@ -432,7 +434,7 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
   const current = game.players.find((player) => player.id === decisionPlayerId(game));
   const isCurrent = connection === "connected" && me?.id === decisionPlayerId(game) && !me?.bankrupt && !motion.busy && sceneUsable;
   const isHost = game.players[0]?.id === me?.id;
-  const hasBotConversation = botChatAvailable && !!me && game.players.some(player => player.bot && !player.bankrupt);
+  const hasVoiceChat = voiceAvailable && !!me;
   const requiredArrest = !!me && mustAttemptArrest(game, me.id);
   const canRollOnBoard = isCurrent && game.phase === "awaitingRoll" && !requiredArrest;
   const mobileLobby = mobile && game.phase === 'lobby';
@@ -466,9 +468,9 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
         {game.mayor && <CityHall game={game} localId={session.player.id} available={cityAvailable} officeLoanAvailable={loanAvailable}
           loansOnly={cityLoanView} open={cityOpen} onOpen={() => { setOpenWheelId(undefined); setCityLoanView(false); setCityOpen(true); }}
           onClose={() => { setCityLoanView(false); setCityOpen(false); }} sendAction={sendAction} />}
-        {hasBotConversation && <button type="button" className="game-menu-trigger" aria-haspopup="dialog" aria-expanded={talking}
+        {hasVoiceChat && <button type="button" className="game-menu-trigger voice-chat-trigger" data-voice-live={voice.status === "joined" && !voice.muted} aria-haspopup="dialog" aria-expanded={talking}
           onClick={() => { setCityOpen(false); setOpenWheelId(undefined); setDrawer(undefined); setTablePanel(undefined); setTalking(true); }}>
-          Talk to AI
+          Voice Chat{voice.status === "joined" && !voice.muted && <span className="voice-chat-live-dot" aria-label="Microphone live" />}
         </button>}
         <nav className="hud-navigation desktop-hud-navigation" aria-label="Game menu">
           <button type="button" onClick={toggleFullscreen} aria-label={fullscreen ? "Exit full screen" : "Enter full screen"} title={fullscreen ? "Exit full screen" : "Enter full screen"}>⛶</button>
@@ -476,7 +478,7 @@ function GameRoom({ session, onLeave, onChooseColor,preferredMap }: { session: S
         <button className="game-menu-trigger" type="button" aria-label="Open game menu" aria-haspopup="dialog" aria-expanded={drawer === "menu"} onClick={() => { setTablePanel(undefined); setDrawer("menu"); }}><span aria-hidden="true">☰</span> Menu</button>
       </header>
 
-      {hasBotConversation && <BotConversation open={talking} players={game.players} localId={session.player.id}
+      {hasVoiceChat && <BotConversation open={talking} players={game.players} localId={session.player.id} voice={voice} botsAvailable={botChatAvailable}
         connected={connection === "connected"} entries={botChatEntries} pending={botChatPending} error={botChatError}
         onClose={() => setTalking(false)} onSend={sendBotChat} />}
       {error && <p className="global-error">{error}</p>}

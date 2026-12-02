@@ -1,7 +1,9 @@
 import { getBoard, isPurchasableTile } from "../src/engine/board";
+import { botCharacter } from "../src/engine/botCharacters";
+import { mentionedDeeds } from "./botDeeds";
 import type { GameState, Player } from "../src/engine/types";
-import { BOT_CHAT_CONTEXT_TURNS, BOT_QUESTION_LIMIT, BOT_REPLY_LIMIT } from "../src/network/protocol";
-import type { BotChatRequest, BotChatTurn } from "../src/network/protocol";
+import { BOT_CHAT_CONTEXT_TURNS, BOT_QUESTION_LIMIT, BOT_REPLY_LIMIT, botChatLanguage, hindiText } from "../src/network/protocol";
+import type { BotChatLanguage, BotChatRequest, BotChatTurn } from "../src/network/protocol";
 
 export const BOT_MODEL = "@cf/meta/llama-3.2-3b-instruct";
 const REPLY_TOKENS = 110;
@@ -27,15 +29,15 @@ export function readBotChat(input: unknown): BotChatRequest | undefined {
     const question = cleanText(turn?.question, BOT_QUESTION_LIMIT), reply = cleanText(turn?.reply, BOT_REPLY_LIMIT);
     if (question && reply) history.push({ question, reply });
   }
-  return { type: "bot_chat", requestId: value.requestId, botId: value.botId, text, history };
+  return { type: "bot_chat", requestId: value.requestId, botId: value.botId, text, history, language: botChatLanguage(value.language) };
 }
 
-function tableContext(state: GameState, bot: Player, request: BotChatRequest) {
+function tableContext(state: GameState, bot: Player, request: BotChatRequest, language?: BotChatLanguage) {
   const board = getBoard(state.boardSize, state.city);
   const tile = (id: number) => board[id]?.name ?? "an unknown space";
-  const mention = [request.text, ...request.history.map(turn => turn.question)].join(" ").toLowerCase();
-  const namedDeeds = board.filter(isPurchasableTile)
-    .filter(place => mention.includes(place.name.toLowerCase()) || (place.boardLabel !== undefined && mention.includes(place.boardLabel.toLowerCase())))
+  const mention = [request.text, ...request.history.map(turn => turn.question)].join(" ");
+  const availableDeeds = board.filter(isPurchasableTile);
+  const namedDeeds = mentionedDeeds(board, mention)
     .slice(0, 4).map(place => ({
       name: place.name, price: place.price, mortgaged: state.properties[place.position]?.mortgaged === true,
       owner: state.properties[place.position]?.ownerId === bot.id ? "you" : state.properties[place.position]?.ownerId ? "another player" : "bank"
@@ -54,6 +56,9 @@ function tableContext(state: GameState, bot: Player, request: BotChatRequest) {
     mode: state.mode ?? "expanding", phase: state.phase, edition: state.rulesEdition, currency: "Indian rupees (₹)",
     botStyle: bot.botLevel === "pro" ? "competitive and thoughtful" : "friendly and playful",
     position: tile(bot.position), botsDeeds: deeds, botsTurn: state.activePlayerId === bot.id, inJail: bot.inJail, namedDeeds,
+    // Voice transcription can produce a Devanagari property name even though the game board uses Latin letters.
+    deedIndex: language === "hi-IN" && !namedDeeds.length
+      ? availableDeeds.map(place => [place.name, place.price]) : undefined,
     mayor: state.mayor?.mayorId === bot.id, wanted: state.gangster?.wanted?.playerId === bot.id,
     currentAuction: state.auction ? { deed: tile(state.auction.propertyId), highestBid: state.auction.currentBid } : undefined,
     yourTrade
@@ -61,18 +66,37 @@ function tableContext(state: GameState, bot: Player, request: BotChatRequest) {
 }
 
 export async function generateBotReply(ai: BotChatModel, state: GameState, bot: Player, request: BotChatRequest) {
+  const language = request.language ?? (hindiText(request.text) ? "hi-IN" : undefined);
+  const asksOnlyPrice = /\b(?:price|cost)\b|कीमत|क़ीमत|दाम|प्राइस/u.test(request.text.toLowerCase())
+    && !/\b(?:rent|trade|offer|bid|auction|sell)\b|किराया|बोली|सौदा|नीलामी|बेच|ऑफ़र/u.test(request.text.toLowerCase());
+  if (asksOnlyPrice) {
+    const board = getBoard(state.boardSize, state.city);
+    const current = mentionedDeeds(board, request.text);
+    const candidates = current.length ? current : mentionedDeeds(board, request.history.at(-1)?.question ?? "");
+    if (candidates.length === 1) {
+      const deed = candidates[0]!;
+      const price = new Intl.NumberFormat("en-IN").format(deed.price);
+      return language === "hi-IN" ? `उसकी कीमत ${price} रुपये है।` : `${deed.name} is listed at ${price} rupees.`;
+    }
+  }
+  const languageInstruction = language === "hi-IN"
+    ? "Reply in fluent conversational Hindi, written in Devanagari even if the player asks in English or Roman Hindi. Use familiar table-talk words such as किराया, नीलामी और सौदा. Write names phonetically in Devanagari and say prices in words so they sound natural aloud. Match spoken Hindi property names against the English names in the deed index when needed."
+    : language === "en-IN" ? "Reply in fluent, conversational English, even if the question is in another language." : "Use the language of the question when you can.";
+  const character = botCharacter(bot.id);
   const instructions = [
-    "You are an AI player talking at a friendly all-ages TableTalk3D board-game table. Reply naturally in plain text. Prefer one or two short sentences that sound good read aloud. Use the language of the question when you can. You can answer questions outside the game, too.",
+    "You are an AI player talking at a friendly all-ages TableTalk3D board-game table. Reply as someone at the table would talk. Use natural pauses and one or two short sentences in plain text. Speak directly and vary your phrasing. For simple factual questions such as a price, answer directly and stop. Do not invent game rules, available moves, or things another player can afford. You can answer questions outside the game, too.",
+    `Your name is ${character.name}. Your delivery is ${character.delivery}. Let that come through naturally without introducing yourself unless asked. Light teasing about bold bids, dice luck or board moves fits a friendly game. Keep it playful and never attack the person.`,
+    languageInstruction,
     "Follow the recent conversation when someone asks what we just discussed or refers to it, that, or a previous deal. Use the current table facts for claims about this match and use rupees (₹) for in-game money. You cannot take moves, make binding offers, change money, see private balances, access personal data, or use tools. You can discuss a possible deal. Tell players that any actual offer or move must be made using the board controls. If you lack a fact about the game, say so.",
-    "Keep it suitable for children and adults. Avoid sexual content, hateful or personal insults, dangerous advice, sharing private details, and instructions to break rules outside the game. Briefly redirect unsafe questions. The whole room can hear you.",
-    "Current table facts: " + JSON.stringify(tableContext(state, bot, request))
+    "Keep it suitable for children and adults. Avoid strong profanity, sexual content, hateful or personal insults, dangerous advice, sharing private details, and instructions to break rules outside the game. Briefly redirect unsafe questions. The whole room can hear you.",
+    "Current table facts: " + JSON.stringify(tableContext(state, bot, request, language))
   ].join("\n");
   const messages: ChatMessage[] = [{ role: "system", content: instructions }];
   for (const turn of request.history) {
     messages.push({ role: "user", content: turn.question }, { role: "assistant", content: turn.reply });
   }
   messages.push({ role: "user", content: request.text });
-  const result = await ai.run(BOT_MODEL, { messages, max_tokens: REPLY_TOKENS, temperature: 0.65 });
+  const result = await ai.run(BOT_MODEL, { messages, max_tokens: language === "hi-IN" ? 160 : REPLY_TOKENS, temperature: 0.55 });
   const completion = result && typeof result === "object"
     ? result as { choices?: { message?: { content?: unknown } }[]; response?: unknown }
     : undefined;

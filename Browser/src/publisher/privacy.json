@@ -13,8 +13,8 @@
       "When you join, the server receives a randomly generated player ID, nickname, colour and piece choices, and gameplay actions. Other people with the room code can see the room roster, deeds, trades and game history. The room rules control which balances are visible. Treat the room code as an invitation and share it with people you trust."
     ],
     [
-      "Talking with AI players",
-      "AI conversation is optional. Your browser handles speech recognition when you turn on the microphone. Its speech service may process the audio. When you send a question, Cloudflare Workers AI processes its text and recent conversation context. The question and reply are shared with seated players in that room. This game does not record audio or save the conversation in the room's game history."
+      "Voice chat and AI players",
+      "Voice chat is optional. Joining voice sends live microphone audio to other people who join voice at the same table through an encrypted peer-to-peer connection. Your browser may share network addresses to establish that connection. Leaving voice stops your microphone. If you turn on Call bots by name, your browser's speech service may process your audio. Questions addressed to an AI, together with recent questions and replies, are processed as text by Cloudflare Workers AI. These questions and replies are shared with seated players. The game does not record the audio or save the conversation in the room's game history."
     ],
     [
       "Hosting and connection data",

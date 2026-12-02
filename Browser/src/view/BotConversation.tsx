@@ -1,78 +1,54 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Player } from "../engine/types";
-import { BOT_QUESTION_LIMIT } from "../network/protocol";
-import type { BotChatEntry } from "../network/protocol";
+import type { useRoomVoice } from "../network/useRoomVoice";
+import { BOT_QUESTION_LIMIT, botChatLanguage, hindiText } from "../network/protocol";
+import type { BotChatEntry, BotChatLanguage } from "../network/protocol";
+import { createBotUtterance } from "./botVoice";
+import { addressedBot } from "./voiceAddress";
+import { useBotCalls } from "./useBotCalls";
 import "./botConversation.css";
-
-interface RecognitionResultEvent extends Event {
-  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
-}
-
-interface BrowserRecognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: RecognitionResultEvent) => void) | null;
-  onerror: ((event: Event & { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type RecognitionConstructor = new () => BrowserRecognition;
-
-function getRecognition() {
-  if (typeof window === "undefined") return undefined;
-  const speechWindow = window as Window & {
-    SpeechRecognition?: RecognitionConstructor;
-    webkitSpeechRecognition?: RecognitionConstructor;
-  };
-  return speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-}
-
-function recognitionError(code: string) {
-  switch (code) {
-    case "not-allowed":
-    case "service-not-allowed": return "Microphone access is blocked. You can type your question below.";
-    case "audio-capture": return "No microphone is available. You can type your question below.";
-    case "no-speech": return "No speech was detected. Try the microphone again or type below.";
-    default: return "Voice input is unavailable right now. You can type your question below.";
-  }
-}
 
 interface BotConversationProps {
   open: boolean;
   players: Player[];
   localId: string;
   connected: boolean;
+  botsAvailable: boolean;
+  voice: ReturnType<typeof useRoomVoice>;
   entries: BotChatEntry[];
   error?: string;
   pending: boolean;
   onClose: () => void;
-  onSend: (botId: string, text: string) => boolean;
+  onSend: (botId: string, text: string, language?: BotChatLanguage) => boolean;
 }
 
-export function BotConversation({ open, players, localId, connected, entries, error, pending, onClose, onSend }: BotConversationProps) {
+export function BotConversation({ open, players, localId, connected, botsAvailable, voice, entries, error, pending, onClose, onSend }: BotConversationProps) {
   const [selectedBot, setSelectedBot] = useState("");
   const [draft, setDraft] = useState("");
-  const [micState, setMicState] = useState<"idle" | "listening" | "stopping">("idle");
-  const [micError, setMicError] = useState("");
-  const [autoSend, setAutoSend] = useState(false);
-  const [readReplies, setReadReplies] = useState(false);
-  const [unreadReply, setUnreadReply] = useState("");
+  const [language, setLanguage] = useState<BotChatLanguage>();
+  const [callBots, setCallBots] = useState(false);
+  const [readReplies, setReadReplies] = useState(true);
+  const [unreadReply, setUnreadReply] = useState<BotChatEntry>();
+  const [audioError, setAudioError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const recognition = useRef<BrowserRecognition | null>(null);
   const seen = useRef(new Set(entries.map(entry => entry.requestId)));
   const lastQuestion = useRef("");
-  const speechQueued = useRef(false);
+  const speaking = useRef<SpeechSynthesisUtterance | undefined>(undefined);
+  const quietUntil = useRef(0);
   const titleId = useId();
-  const bots = players.filter(player => player.bot && !player.bankrupt);
+  const bots = botsAvailable ? players.filter(player => player.bot && !player.bankrupt) : [];
   const bot = bots.find(player => player.id === selectedBot) ?? bots[0];
-  const Recognition = getRecognition();
-  const canRead = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+  const canRead = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+  const inVoice = voice.status === "joined";
+  const locale = language ?? navigator.language ?? "en-IN";
+  const hindi = locale.toLowerCase().startsWith("hi");
+  const { canRecognize, voiceError } = useBotCalls(voice.track, inVoice && !voice.muted && callBots && !!bot, locale, words => {
+    if (pending || speaking.current || performance.now() < quietUntil.current) return;
+    const target = addressedBot(words, bots);
+    if (target) onSend(target, words, language);
+  });
 
   useEffect(() => {
     const node = dialog.current;
@@ -85,9 +61,8 @@ export function BotConversation({ open, players, localId, connected, entries, er
   }, [entries, open]);
 
   useEffect(() => {
-    if (!open || !connected || !bot) return;
-    return abortRecording;
-  }, [open, connected, bot?.id]);
+    if (open && canRead) window.speechSynthesis.getVoices();
+  }, [open, canRead]);
 
   useEffect(() => {
     if (error && lastQuestion.current) {
@@ -103,178 +78,138 @@ export function BotConversation({ open, players, localId, connected, entries, er
     for (const entry of entries) {
       if (seen.current.has(entry.requestId)) continue;
       seen.current.add(entry.requestId);
-      if (!readReplies || !canRead || recognition.current) continue;
-      speakReply(entry.reply);
+      if (canRead && readReplies && inVoice) speakReply(entry);
     }
-  }, [entries, readReplies, canRead]);
+  }, [canRead, entries, inVoice, readReplies]);
 
-  useEffect(() => () => {
-    if (speechQueued.current) window.speechSynthesis.cancel();
-  }, []);
+  useEffect(() => {
+    if (!inVoice) stopPlayback();
+    return stopPlayback;
+  }, [inVoice]);
 
   function stopPlayback() {
-    if (!speechQueued.current) return;
-    window.speechSynthesis.cancel();
-    speechQueued.current = false;
+    if (speaking.current) {
+      speaking.current = undefined;
+      window.speechSynthesis.cancel();
+      quietUntil.current = performance.now() + 400;
+    }
   }
 
-  function abortRecording() {
-    const capture = recognition.current;
-    if (!capture) return;
-    recognition.current = null;
-    capture.abort();
-    setMicState("idle");
-  }
-
-  function closeConversation() {
-    abortRecording();
-    onClose();
-  }
-
-  function speakReply(reply: string) {
-    const utterance = new SpeechSynthesisUtterance(reply);
-    utterance.onstart = () => setUnreadReply("");
-    utterance.onerror = event => {
-      if (event.error !== "interrupted" && event.error !== "canceled") setUnreadReply(reply);
-    };
-    window.speechSynthesis.speak(utterance);
-    speechQueued.current = true;
-  }
-
-  function toggleMicrophone() {
-    const capture = recognition.current;
-    if (capture) {
-      setMicState("stopping");
-      try {
-        capture.stop();
-      } catch {
-        abortRecording();
-      }
+  function speakReply(entry: BotChatEntry) {
+    const replyLang = entry.commentHi && hindi ? "hi-IN" : entry.language;
+    const reply = replyLang === "hi-IN" && entry.commentHi ? entry.commentHi : entry.reply;
+    const utterance = createBotUtterance(reply, entry.botId, replyLang);
+    if (utterance.lang.toLowerCase().startsWith("hi") && !utterance.voice && window.speechSynthesis.getVoices().length) {
+      setAudioError("This device has no Hindi speech voice. The Hindi reply is in the chat.");
       return;
     }
-    if (!Recognition || !bot) return;
-
     stopPlayback();
-    setMicError("");
-    let next: BrowserRecognition;
-    try {
-      next = new Recognition();
-    } catch {
-      setMicError(recognitionError("unavailable"));
-      return;
-    }
-    const prefix = draft.trim();
-    const autoSendRecording = autoSend && !prefix;
-    let finalDraft = "";
-    next.lang = navigator.language || "en-IN";
-    next.continuous = !autoSendRecording;
-    next.interimResults = true;
-    next.onresult = event => {
-      if (recognition.current !== next) return;
-      const results = Array.from(event.results);
-      const spoken = results.map(result => result[0].transcript.trim()).filter(Boolean);
-      finalDraft = results.filter(result => result.isFinal).map(result => result[0].transcript.trim()).filter(Boolean).join(" ").slice(0, BOT_QUESTION_LIMIT);
-      setDraft([prefix, ...spoken].filter(Boolean).join(" ").slice(0, BOT_QUESTION_LIMIT));
+    setAudioError("");
+    const finish = () => {
+      if (speaking.current !== utterance) return;
+      speaking.current = undefined;
+      quietUntil.current = performance.now() + 500;
     };
-    next.onerror = event => {
-      if (recognition.current !== next) return;
-      if (event.error !== "aborted") setMicError(recognitionError(event.error));
-      abortRecording();
-    };
-    next.onend = () => {
-      if (recognition.current !== next) return;
-      recognition.current = null;
-      setMicState("idle");
-      if (autoSendRecording && finalDraft) {
-        setDraft(finalDraft);
-        sendQuestion(bot.id, finalDraft);
+    utterance.onstart = () => setUnreadReply(undefined);
+    utterance.onend = finish;
+    utterance.onerror = event => {
+      finish();
+      if (event.error === "language-unavailable" || event.error === "voice-unavailable") {
+        setAudioError("This device has no speech voice for this reply. You can read it in the chat.");
+      } else if (event.error !== "interrupted" && event.error !== "canceled") {
+        setUnreadReply(entry);
       }
     };
-    recognition.current = next;
-    try {
-      next.start();
-      setMicState("listening");
-    } catch {
-      recognition.current = null;
-      setMicError(recognitionError("unavailable"));
-    }
-  }
-
-  function sendQuestion(botId: string, question: string) {
-    if (!onSend(botId, question)) return;
-    lastQuestion.current = question;
-    setDraft("");
-    setMicError("");
+    speaking.current = utterance;
+    window.speechSynthesis.speak(utterance);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const question = draft.trim();
-    if (!connected || !bot || pending || recognition.current || !question) return;
-    sendQuestion(bot.id, question);
+    const target = addressedBot(question, bots) ?? bot?.id;
+    if (!connected || !target || pending || !question) return;
+    if (onSend(target, question, language)) {
+      lastQuestion.current = question;
+      setDraft("");
+    }
   }
 
   const playerName = (id: string, fallback: string) => players.find(player => player.id === id)?.name ?? fallback;
-  const canAsk = connected && Boolean(bot);
-  const micStatus = micState === "listening" ? "Listening and transcribing…" : micState === "stopping" ? "Finishing transcript…" : micError;
-  const status = !connected ? "Reconnecting to the room…" : pending ? `${bot?.name ?? "The bot"} is replying…"` :
-    Recognition ? micStatus : "Voice input is unavailable in this browser. You can type your question above.";
+  const status = voice.status === "joining" ? "Connecting your microphone…" :
+    !connected ? "Reconnecting to the room…" : voice.error ?? voiceError ?? audioError;
+  const latest = entries.at(-1);
 
   return <dialog ref={dialog} className="bot-conversation" aria-labelledby={titleId} onCancel={event => {
     event.preventDefault();
-    closeConversation();
+    onClose();
   }}>
     <header className="bot-conversation-header">
-      <h2 id={titleId}>Talk to a bot</h2>
-      <button type="button" className="bot-conversation-close" aria-label="Close bot conversation" onClick={closeConversation}>×</button>
+      <h2 id={titleId}>Voice Chat</h2>
+      <button type="button" className="bot-conversation-close" aria-label="Close voice chat panel" onClick={onClose}>×</button>
     </header>
-    <div className="bot-conversation-options">
-      {bots.length > 1 && <label className="bot-conversation-select">
-        <span>Bot</span>
-        <select value={bot?.id} onChange={event => setSelectedBot(event.target.value)} disabled={micState !== "idle" || pending}>
-          {bots.map(player => <option key={player.id} value={player.id}>{player.name}</option>)}
+    <div className="voice-chat-controls">
+      {inVoice ? <>
+        <button type="button" aria-pressed={voice.muted} onClick={() => voice.setMuted(!voice.muted)}>{voice.muted ? "Unmute microphone" : "Mute microphone"}</button>
+        <button type="button" onClick={() => voice.leave()}>Leave voice</button>
+      </> : <button type="button" className="bot-conversation-send" disabled={!connected || voice.status === "joining"} onClick={() => void voice.join()}>
+        Join voice chat
+      </button>}
+      {voice.audioBlocked && <button type="button" onClick={() => voice.enableAudio()}>Enable room audio</button>}
+      {inVoice && <span className="voice-chat-roster" aria-label="People in voice chat">
+        {voice.peers.length ? voice.peers.map(peer => playerName(peer.playerId, "Player") + (peer.muted ? " (muted)" : "")).join(", ") : "Waiting for friends to join voice"}
+      </span>}
+    </div>
+    {bot && <div className="bot-conversation-options">
+      <label className="bot-conversation-select">
+        <span>Language</span>
+        <select value={language ?? ""} onChange={event => { setLanguage(botChatLanguage(event.target.value)); setAudioError(""); }}>
+          <option value="">Automatic</option>
+          <option value="hi-IN" lang="hi">हिन्दी (Hindi)</option>
+          <option value="en-IN">English</option>
         </select>
-      </label>}
-      {Recognition && <button type="button" aria-pressed={autoSend} disabled={micState !== "idle"}
-        onClick={() => setAutoSend(!autoSend)}>Send voice automatically</button>}
-      {canRead && <button type="button" className="bot-conversation-read" aria-pressed={readReplies} onClick={() => {
-        if (readReplies) {
-          stopPlayback();
-          setUnreadReply("");
-        }
-        setReadReplies(!readReplies);
-      }}>Read replies aloud</button>}
-      {readReplies && unreadReply && <button type="button" disabled={micState !== "idle"} onClick={() => speakReply(unreadReply)}>Play reply</button>}
-    </div>
-    <div ref={log} className="bot-conversation-log" role="log" aria-label="Shared bot conversation" tabIndex={0}>
-      {entries.length === 0 && <p className="bot-conversation-empty">{bot ? `Ask ${bot.name} about the game.` : "There are no bots at this table."}</p>}
-      {entries.map(entry => <article key={entry.requestId} className="bot-conversation-exchange">
-        <div className={`bot-conversation-question${entry.playerId === localId ? " is-local" : ""}`}>
-          <b>{entry.playerId === localId ? "You" : playerName(entry.playerId, "Player")}</b>
-          <p>{entry.question}</p>
-        </div>
-        <div className="bot-conversation-reply">
-          <b>{playerName(entry.botId, "Bot")}</b>
-          <p>{entry.reply}</p>
-        </div>
-      </article>)}
-    </div>
-    <form className="bot-conversation-form" onSubmit={submit}>
-      <label className="bot-conversation-input">
-        <span>Your question</span>
-        <textarea value={draft} onChange={event => setDraft(event.target.value)} maxLength={BOT_QUESTION_LIMIT} rows={2}
-          readOnly={micState !== "idle"} disabled={!canAsk} />
       </label>
-      {bot && <p className="bot-conversation-privacy">The room sees your question and the reply. Cloudflare AI processes the question text.</p>}
-      <div className="bot-conversation-actions">
-        {Recognition && <button type="button" className="bot-conversation-mic" aria-pressed={micState !== "idle"}
-          disabled={!canAsk || pending || micState === "stopping"} onClick={toggleMicrophone}>
-          {micState === "idle" ? "Start microphone" : "Stop microphone"}
-        </button>}
-        <button type="submit" className="bot-conversation-send" disabled={!canAsk || pending || micState !== "idle" || !draft.trim()}>Send</button>
+      {canRecognize && <button type="button" aria-pressed={callBots} onClick={() => setCallBots(!callBots)}>Call bots by name</button>}
+      {canRead && <button type="button" className="bot-conversation-read" aria-pressed={readReplies} onClick={() => {
+        if (readReplies) stopPlayback();
+        setReadReplies(!readReplies);
+      }}>Read bot replies aloud</button>}
+      {canRead && (unreadReply || latest) && <button type="button" onClick={() => speakReply((unreadReply ?? latest)!)}>Play latest reply</button>}
+    </div>}
+    {status && <p className="bot-conversation-status" role="status">{status}</p>}
+    {!inVoice && <p className="bot-conversation-privacy">Join to speak live with friends. Closing this panel keeps voice connected.</p>}
+    {bot && <>
+      <div ref={log} className="bot-conversation-log" role="log" aria-label="Bot conversation" tabIndex={0}>
+        {entries.length === 0 && <p className="bot-conversation-empty">{inVoice && callBots ?
+          `Try “${bot.name.replace(/^AI /, "")}, wanna make a trade?”` : "Turn on Call bots by name to bring an AI player into the conversation, or type a question."}</p>}
+        {entries.map(entry => <article key={entry.requestId} className="bot-conversation-exchange">
+          {entry.question && <div className={`bot-conversation-question${entry.playerId === localId ? " is-local" : ""}`}>
+            <b>{entry.playerId === localId ? "You" : playerName(entry.playerId, "Player")}</b>
+            <p lang={hindiText(entry.question) ? "hi-IN" : undefined}>{entry.question}</p>
+          </div>}
+          <div className="bot-conversation-reply">
+            <b>{playerName(entry.botId, "Bot")}</b>
+            <p lang={entry.commentHi && hindi ? "hi-IN" : entry.language}>{entry.commentHi && hindi ? entry.commentHi : entry.reply}</p>
+          </div>
+        </article>)}
       </div>
-      <p className="bot-conversation-status" role="status">{status}</p>
-      {error && <p className="bot-conversation-error" role="alert">{error}</p>}
-    </form>
+      <form className="bot-conversation-form" onSubmit={submit}>
+        <div className="voice-chat-compose">
+          {bots.length > 1 && <label className="bot-conversation-select">
+            <span>Message</span>
+            <select value={bot.id} onChange={event => setSelectedBot(event.target.value)} disabled={pending}>
+              {bots.map(player => <option key={player.id} value={player.id}>{player.name}</option>)}
+            </select>
+          </label>}
+          <label className="bot-conversation-input">
+            <span>Your question</span>
+            <input value={draft} onChange={event => setDraft(event.target.value)} maxLength={BOT_QUESTION_LIMIT} disabled={!connected} />
+          </label>
+          <button type="submit" className="bot-conversation-send" disabled={!connected || pending || !draft.trim()}>{pending ? "Waiting…" : "Send"}</button>
+        </div>
+        {callBots && <p className="bot-conversation-privacy">Your browser’s speech service listens for AI names. Questions sent to a bot are shared with the table and processed by Cloudflare AI.</p>}
+        {error && <p className="bot-conversation-error" role="alert">{error}</p>}
+      </form>
+    </>}
   </dialog>;
 }

@@ -1,6 +1,7 @@
 import { Server, routePartykitRequest } from "partyserver";
 import type { Connection, ConnectionContext } from "partyserver";
-import type { BotChatRequest, ClientMessage, ServerMessage } from "../src/network/protocol";
+import { hindiText } from "../src/network/protocol";
+import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
 import { SavedRoom } from "./roomStore";
 import {serveUnityChunks} from './chunkedAssets';
@@ -11,7 +12,7 @@ import {reduceGame} from '../src/engine/reducer';
 import type {GameAction, GameState} from '../src/engine/types';
 import {projectCityState, WHEEL_SECTIONS} from '../src/engine/mayor';
 
-interface SeatConnection { seat?: string }
+interface SeatConnection { seat?: string; voice?: { muted: boolean } }
 const isPrivateTax = (action?: GameAction) => action?.type === "CITY_PAY_TAX" || action?.type === "CITY_DEFER_TAX";
 const privateCityActor = (action?: GameAction) => action?.type === "CITY_FUND_YOURSELF" ? action.playerId : undefined;
 function withCityDraw(action: GameAction | undefined): GameAction | undefined {
@@ -21,11 +22,42 @@ function withCityDraw(action: GameAction | undefined): GameAction | undefined {
     : action;
 }
 
+function readVoiceSignal(value: unknown): VoiceSignal | undefined {
+  if (!value || typeof value !== "object") return;
+  if ("description" in value && value.description && typeof value.description === "object") {
+    const { type, sdp } = value.description as Partial<{ type: unknown; sdp: unknown }>;
+    if ((type === "offer" || type === "answer") && typeof sdp === "string" && sdp.length < 32_768) {
+      return { description: { type, sdp } };
+    }
+  }
+  if ("candidate" in value && value.candidate && typeof value.candidate === "object") {
+    const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = value.candidate as Partial<{
+      candidate: unknown; sdpMid: unknown; sdpMLineIndex: unknown; usernameFragment: unknown;
+    }>;
+    if (typeof candidate !== "string" || candidate.length > 4096) return;
+    return { candidate: {
+      candidate,
+      sdpMid: typeof sdpMid === "string" ? sdpMid.slice(0, 80) : null,
+      sdpMLineIndex: typeof sdpMLineIndex === "number" && Number.isInteger(sdpMLineIndex) ? sdpMLineIndex : null,
+      usernameFragment: typeof usernameFragment === "string" ? usernameFragment.slice(0, 80) : null
+    } };
+  }
+}
+
 const asClientMessage = (raw: string): ClientMessage | undefined => {
   try {
     const parsed = JSON.parse(raw) as Partial<ClientMessage>;
     if (parsed.type === "sync") return { type: "sync" };
     if (parsed.type === "bot_chat") return readBotChat(parsed);
+    if (parsed.type === "voice_join" || parsed.type === "voice_mute") {
+      return typeof parsed.muted === "boolean" ? { type: parsed.type, muted: parsed.muted } : undefined;
+    }
+    if (parsed.type === "voice_leave") return { type: "voice_leave" };
+    if (parsed.type === "voice_signal") {
+      const signal = readVoiceSignal(parsed.signal);
+      return typeof parsed.to === "string" && parsed.to.length <= 100 && signal
+        ? { type: "voice_signal", to: parsed.to, signal } : undefined;
+    }
     if (parsed.type !== "action" || !parsed.action || typeof parsed.action !== "object") {
       return undefined;
     }
@@ -55,7 +87,8 @@ export class GameRoom extends Server<Env> {
     await this.scheduleBot();
   }
 
-  onClose(connection: Connection) {
+  onClose(connection: Connection<SeatConnection>) {
+    if (connection.state?.voice) this.publishVoiceRoster(connection.id);
     // Complete the close handshake so a reload does not leave a half-open socket.
     connection.close(1000, "Leaving table");
   }
@@ -84,7 +117,10 @@ export class GameRoom extends Server<Env> {
       return candidate;
     });
     if (!action) return;
-    if(state!==previous)this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
+    if (state !== previous) {
+      this.publishState(state, undefined, undefined, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
+      this.announceBotTrade(previous, action);
+    }
     await this.scheduleBot(previous);
   }
 
@@ -105,6 +141,10 @@ export class GameRoom extends Server<Env> {
       await this.replyToBotChat(sender, incoming);
       return;
     }
+    if (incoming.type !== "action") {
+      this.handleVoiceMessage(sender, incoming);
+      return;
+    }
     try {
       const previous=this.room.state;
       const action = incoming.action;
@@ -113,13 +153,64 @@ export class GameRoom extends Server<Env> {
         return;
       }
       const state = await this.room.apply(current => prepareMoveCards(current, withCityDraw(action) ?? action), incoming.id);
-      if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ seat: action.player.id });
+      if (action.type === "JOIN" && state.players.some(player => player.id === action.player.id)) sender.setState({ ...sender.state, seat: action.player.id });
       this.publishState(state, sender.id, incoming.id, isPrivateTax(action) ? previous : undefined, privateCityActor(action));
       await this.scheduleBot(previous);
     } catch (error) {
       console.error("Room checkpoint failed", error);
       this.send(sender, { type: "error", message: "Could not save this move yet. Reconnecting to retry safely.", id: incoming.id, retryable: true });
     }
+  }
+
+  private voiceConnections(excluded?: string) {
+    const seats = new Set(this.room.state.players.filter(player => !player.bot).map(player => player.id));
+    return [...this.getConnections<SeatConnection>()].filter(link =>
+      link.id !== excluded && link.readyState === 1 && link.state?.voice && link.state.seat && seats.has(link.state.seat)
+    );
+  }
+
+  private publishVoiceRoster(excluded?: string) {
+    const connections = this.voiceConnections(excluded);
+    const peers: VoicePeer[] = connections.map(link => ({
+      id: link.id, playerId: link.state!.seat!, muted: link.state!.voice!.muted
+    }));
+    for (const link of connections) this.send(link, { type: "voice_roster", self: link.id, peers });
+  }
+
+  private handleVoiceMessage(sender: Connection<SeatConnection>, message: VoiceClientMessage) {
+    const seat = sender.state?.seat;
+    if (!seat || !this.room.state.players.some(player => player.id === seat && !player.bot)) return;
+    if (message.type === "voice_join") {
+      sender.setState({ seat, voice: { muted: message.muted } });
+      this.publishVoiceRoster();
+      return;
+    }
+    if (!sender.state?.voice) return;
+    if (message.type === "voice_leave") {
+      sender.setState({ seat });
+      this.publishVoiceRoster();
+    } else if (message.type === "voice_mute") {
+      sender.setState({ seat, voice: { muted: message.muted } });
+      this.publishVoiceRoster();
+    } else {
+      const recipient = this.voiceConnections(sender.id).find(link => link.id === message.to);
+      if (recipient) this.send(recipient, { type: "voice_signal", from: sender.id, signal: message.signal });
+    }
+  }
+
+  private announceBotTrade(previous: GameState, action: GameAction) {
+    if (action.type !== "TRADE_ACCEPT" && action.type !== "TRADE_COUNTER" && action.type !== "TRADE_DECLINE") return;
+    const trade = previous.pendingTrade;
+    if (!trade || trade.toPlayerId !== action.playerId || previous.players.find(player => player.id === trade.fromPlayerId)?.bot) return;
+    const lines: [string, string] = action.type === "TRADE_ACCEPT" ? ["You've got a deal.", "चलो, सौदा पक्का।"]
+      : action.type === "TRADE_COUNTER" ? ["What about this instead? Have a look at my counteroffer.", "अच्छा, ये वाला सौदा कैसा रहेगा? मेरा नया ऑफ़र देखो।"]
+      : ["Nice try. I'm holding on to that one for now.", "अच्छी कोशिश थी, पर ये सौदा अभी नहीं होगा।"];
+    const [reply, commentHi] = lines;
+    const entry: BotChatEntry = {
+      requestId: `trade-voice:${trade.id}:${action.type}`, botId: action.playerId, playerId: action.playerId, question: "", reply, commentHi
+    };
+    // Announce confirmed game decisions only to people who opted into listening.
+    for (const link of this.voiceConnections()) this.send(link, { type: "bot_chat_reply", entry });
   }
 
   private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
@@ -137,7 +228,10 @@ export class GameRoom extends Server<Env> {
     try {
       // Inference stays outside the saved move queue and the deterministic rules engine.
       const reply = await generateBotReply(ai, state, bot, request);
-      const entry = { requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply };
+      const entry: BotChatEntry = {
+        requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply,
+        language: hindiText(reply) ? "hi-IN" : request.language
+      };
       const seats = new Set(this.room.state.players.filter(p => !p.bot).map(p => p.id));
       for (const link of this.getConnections<SeatConnection>()) {
         if (link.readyState === 1 && link.state?.seat && seats.has(link.state.seat)) this.send(link, { type: "bot_chat_reply", entry });
@@ -151,7 +245,7 @@ export class GameRoom extends Server<Env> {
 
   private publishState(state: GameState, senderId?: string, ackId?: string, privatePrevious?: GameState, privateActor?: string) {
     if (!state.mayor) {
-      this.broadcast(JSON.stringify({ type: "state", state, ackId, botChat: this.env.AI ? true : undefined } satisfies ServerMessage));
+      this.broadcast(JSON.stringify({ type: "state", state, ackId, botChat: this.env.AI ? true : undefined, voiceChat: true } satisfies ServerMessage));
       return;
     }
     for (const link of this.getConnections<SeatConnection>()) {
@@ -160,12 +254,12 @@ export class GameRoom extends Server<Env> {
       const view = projectCityState(state, seat);
       if (link.id !== senderId && privatePrevious &&
           JSON.stringify({ ...view, nextEventId: 0 }) === JSON.stringify({ ...projectCityState(privatePrevious, seat), nextEventId: 0 })) continue;
-      this.send(link, { type: "state", state: view, ackId: link.id === senderId ? ackId : undefined, botChat: this.env.AI ? true : undefined });
+      this.send(link, { type: "state", state: view, ackId: link.id === senderId ? ackId : undefined, botChat: this.env.AI ? true : undefined, voiceChat: true });
     }
   }
 
   private sendState(connection: Connection<SeatConnection>, state: GameState, ackId?: string) {
-    this.send(connection, { type: "state", state: projectCityState(state, connection.state?.seat), ackId, botChat: this.env.AI ? true : undefined });
+    this.send(connection, { type: "state", state: projectCityState(state, connection.state?.seat), ackId, botChat: this.env.AI ? true : undefined, voiceChat: true });
   }
 
   private send(connection: Connection, message: ServerMessage) {

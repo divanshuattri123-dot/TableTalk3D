@@ -18,6 +18,7 @@ import {
   isStreetTile
 } from "./board";
 import { formatRupees, roundRupees } from "./currency";
+import { botCharacter } from "./botCharacters";
 import {
   AUDIT_FINE, DUEL_VETO_COST, MAYOR_STIPEND, MAX_AUDITS_PER_TERM, CITY_CONTRACTS, CITY_CONTRACT_REWARD, CITY_POLICIES, LOAN_AMOUNT, LOAN_REPAYMENT, LOAN_REPAYMENT_TURNS, TRAIN_FARE, WHEEL_SECTIONS,
   advanceCityRound, applyCityLoanPayment, auctionCredit, bookCityLoan, canChallengeCityProject, cityAuditBills, cityAuctionBacking, cityContractReady, cityLoanAvailable, cityLoanTotal,
@@ -1968,7 +1969,7 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
       const color=PLAYER_COLORS.find(value=>!isPlayerColorTaken(state.players,value));
       if(state.players.length>=6||!color)return reject(state,'This room has six players. Remove an AI to invite a friend.');
       let seat=1;while(state.players.some(p=>p.id===`ai-${seat}`))seat++;
-      const id=`ai-${seat}`,name=`AI ${['Mira','Arjun','Tara','Kabir','Zoya','Dev'][(seat-1)%6]}`;
+      const id=`ai-${seat}`,name=`AI ${botCharacter(id).name}`;
       const next=handleJoin(state,{type:'JOIN',player:{id,name,color}});
       return {...next,players:next.players.map(p=>p.id===id?{...p,bot:true,...(action.level==="pro"?{botLevel:"pro" as const}:{})}:p)};
     }

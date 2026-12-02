@@ -1,5 +1,5 @@
 import type { GameAction, GameState, PlayerInput } from "../engine/types";
-import type { BotChatEntry, BotChatRequest, ConnectionState, ServerMessage } from "./protocol";
+import type { BotChatEntry, BotChatRequest, ConnectionState, ServerMessage, VoiceClientMessage, VoiceServerMessage } from "./protocol";
 
 interface Socket {
   readyState: number;
@@ -11,6 +11,8 @@ interface Callbacks {
   status(status: ConnectionState): void;
   error(message: string | undefined): void;
   botChatAvailable?(available: boolean): void;
+  voiceAvailable?(available: boolean): void;
+  voiceMessage?(message: VoiceServerMessage): void;
   botChatReply?(entry: BotChatEntry): void;
   botChatError?(requestId: string, message: string): void;
 }
@@ -18,6 +20,7 @@ interface Callbacks {
 export class RoomConnection {
   private ready = false;
   private canChat = false;
+  private canVoice = false;
   private offline = false;
   private snapshotRequestedAt?: number;
   private lastHeard: number;
@@ -47,7 +50,13 @@ export class RoomConnection {
     }
     if (message.type === "bot_chat_reply") { this.callbacks.botChatReply?.(message.entry); return; }
     if (message.type === "bot_chat_error") { this.callbacks.botChatError?.(message.requestId, message.message); return; }
+    if (message.type === "voice_roster" || message.type === "voice_signal") {
+      this.callbacks.voiceMessage?.(message);
+      return;
+    }
     if (message.type !== "state") return;
+    this.canVoice = message.voiceChat === true;
+    this.callbacks.voiceAvailable?.(this.canVoice);
     this.canChat = message.botChat === true;
     this.callbacks.botChatAvailable?.(this.canChat);
     this.snapshotRequestedAt=undefined;
@@ -77,6 +86,12 @@ export class RoomConnection {
   sendBotChat(request: BotChatRequest) {
     if (!this.canChat || !this.ready || this.socket.readyState !== 1) return false;
     this.socket.send(JSON.stringify(request));
+    return true;
+  }
+
+  sendVoice(message: VoiceClientMessage) {
+    if (!this.canVoice || this.offline || this.socket.readyState !== 1 || (message.type === "voice_join" && !this.ready)) return false;
+    this.socket.send(JSON.stringify(message));
     return true;
   }
 
