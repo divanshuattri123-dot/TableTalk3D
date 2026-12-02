@@ -1,10 +1,10 @@
 import {botStyle} from '../engine/bots';
 import type {GameAction,GameState} from '../engine/types';
 
-const BOT_LANG_OPTIONS: ReadonlyArray<{ value: NonNullable<GameState["botLanguage"]>; label: string }> = [
-  { value: 'auto', label: 'Auto (EN + HI)' },
-  { value: 'hi-IN', label: 'Hindi / Hinglish' },
-  { value: 'en-IN', label: 'English' },
+const BOT_LANG_OPTIONS: ReadonlyArray<{ value: NonNullable<GameState["botLanguage"]>; label: string; title: string }> = [
+  { value: 'auto', label: 'Auto', title: 'Auto (Hindi & English)' },
+  { value: 'hi-IN', label: 'Hindi', title: 'Hindi / Hinglish' },
+  { value: 'en-IN', label: 'English', title: 'English' },
 ];
 
 export default function BotLobbyControls({game,localId,sendAction,disabled=false}:{game:GameState;localId:string;disabled?:boolean;sendAction:(action:GameAction)=>void}){
@@ -20,6 +20,7 @@ export default function BotLobbyControls({game,localId,sendAction,disabled=false
             key={option.value}
             type="button"
             className="bot-language-option"
+            title={option.title}
             disabled={!host || disabled}
             aria-pressed={botLanguage === option.value}
             onClick={() => sendAction({ type: 'SET_BOT_LANGUAGE', playerId: localId, language: option.value })}
