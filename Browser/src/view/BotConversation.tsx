@@ -39,7 +39,7 @@ interface QueuedSpeech {
   priority: boolean;
 }
 
-const POST_SPEECH_COOLDOWN_MS = 420;
+const POST_SPEECH_COOLDOWN_MS = 260;
 const REMOTE_SPEECH_DEFER_MS = 1_800;
 const ECHO_MEMORY_MS = 12_000;
 const DUPLICATE_UTTERANCE_MS = 4_500;
@@ -500,9 +500,11 @@ export function VoiceChannel({
         continue;
       }
 
-      const audioMatchesText = Boolean(entry.audioPath) && (!entry.audioLanguage || entry.audioLanguage === spokenLang)
+      const audioMatchesText = Boolean(entry.audioDataUrl || entry.audioPath) && (!entry.audioLanguage || entry.audioLanguage === spokenLang)
         && !(useHindi && entry.commentHi && entry.commentHi !== entry.reply);
-      const audioUrl = audioMatchesText && entry.audioPath ? `${serverAudioOrigin()}${entry.audioPath}` : undefined;
+      const audioUrl = audioMatchesText
+        ? (entry.audioDataUrl ?? (entry.audioPath ? `${serverAudioOrigin()}${entry.audioPath}` : undefined))
+        : undefined;
 
       speechQueueRef.current.push({
         id: entry.requestId,

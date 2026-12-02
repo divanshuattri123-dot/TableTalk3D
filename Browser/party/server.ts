@@ -4,7 +4,7 @@ import { hindiText } from "../src/network/protocol";
 import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
 import { botGameReply } from "./botGameVoice";
-import { canSynthesizeOnServer, collectStreamBytes, RoomVoiceClipCache, synthesizeBotSpeechStream } from "./botSpeech";
+import { bytesToDataUrl, canSynthesizeOnServer, collectStreamBytes, INLINE_AUDIO_MAX_BYTES, RoomVoiceClipCache, synthesizeBotSpeechStream } from "./botSpeech";
 import { RoomTableStory } from "./tableStory";
 import { readVoiceTranscribe, transcribeVoiceClip } from "./voiceTranscribe";
 import { SavedRoom } from "./roomStore";
@@ -303,6 +303,32 @@ export class GameRoom extends Server<Env> {
     for (const link of listeners) this.send(link, { type: "bot_chat_reply", entry });
   }
 
+  private async attachVoiceClipInline(entry: BotChatEntry): Promise<BotChatEntry> {
+    const withPath = this.attachVoiceClip(entry);
+    if (!withPath.audioPath) return withPath;
+    const clip = this.voiceClips.getClip(entry.requestId);
+    if (!clip) return withPath;
+    const cached = this.voiceClips.getCachedAudio(clip);
+    if (cached && cached.bytes.byteLength <= INLINE_AUDIO_MAX_BYTES) {
+      return { ...withPath, audioDataUrl: bytesToDataUrl(cached.bytes, cached.contentType) };
+    }
+    try {
+      const result = await synthesizeBotSpeechStream(clip, {
+        ai: this.env.AI as unknown as { run(model: string, input: Record<string, unknown>, options?: { returnRawResponse?: boolean }): Promise<unknown> } | undefined,
+        geminiApiKey: this.env.GEMINI_API_KEY,
+      });
+      if (result && "bytes" in result) {
+        this.voiceClips.saveCachedAudio(clip, result.bytes, result.contentType);
+        if (result.bytes.byteLength <= INLINE_AUDIO_MAX_BYTES) {
+          return { ...withPath, audioDataUrl: bytesToDataUrl(result.bytes, result.contentType) };
+        }
+      }
+    } catch {
+      // Keep audioPath fallback if inline synthesis fails.
+    }
+    return withPath;
+  }
+
   private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
     const fail = (message: string) => {
       if (sender.readyState === 1) this.send(sender, { type: "bot_chat_error", requestId: request.requestId, message });
@@ -332,7 +358,7 @@ export class GameRoom extends Server<Env> {
       // Inference stays outside the saved move queue and the deterministic rules engine.
       const { reply, tone } = await generateBotReply(ai, state, bot, request, this.tableStory.snapshotForBot(bot.id));
       this.tableStory.recordSpokenTurn(state, player.id, bot.id, request.text, reply);
-      const entry: BotChatEntry = this.attachVoiceClip({
+      const entry: BotChatEntry = await this.attachVoiceClipInline({
         requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply, tone,
         language: hindiText(reply) ? "hi-IN" : request.language
       });

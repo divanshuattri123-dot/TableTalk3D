@@ -14,7 +14,7 @@ import {
 import type { BotChatLanguage, BotChatRequest, BotChatTone, BotChatTurn } from "../src/network/protocol";
 
 export const BOT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const REPLY_TOKENS = 90;
+const REPLY_TOKENS = 68;
 const SAFE_SPEAKER_LABEL = /^(?:Player [1-6]|Seat [1-6])(?: \([A-Za-z]+\))?$/;
 
 const BARE_GREETING = /^(?:(?:hey|hi|hello|helo|halo|yo|namaste|namaskar|हेलो|नमस्ते|हाय|अरे)[\s,!?।.]*(?:mira|meera|myra|meira|arjun|arjan|tara|taara|terra|kabir|zoya|dev|मीरा|मिरा|अर्जुन|तारा|टारा)?[\s,!?।.]*)$/u;
@@ -37,8 +37,61 @@ const FAST_GREETINGS: Record<string, ReadonlyArray<{ en: string; hi: string; ton
 interface ChatMessage { role: "system" | "user" | "assistant"; content: string }
 interface BotChatModel {
   run(model: typeof BOT_MODEL, input: {
-    messages: ChatMessage[]; max_tokens: number; temperature: number; chat_template_kwargs: { enable_thinking: false };
+    messages: ChatMessage[]; max_tokens: number; temperature: number; stream?: boolean; chat_template_kwargs: { enable_thinking: false };
   }): Promise<unknown>;
+}
+
+function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
+  return Boolean(value && typeof value === "object" && "getReader" in value && typeof (value as ReadableStream).getReader === "function");
+}
+
+async function readStreamedReply(stream: ReadableStream<Uint8Array>): Promise<{ text: string; cutOff: boolean }> {
+  const reader = stream.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let raw = "";
+  let stoppedEarly = false;
+  let cutOff = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+            response?: string;
+          };
+          const choice = parsed.choices?.[0];
+          const delta = choice?.delta?.content ?? parsed.response ?? "";
+          if (choice?.finish_reason === "length") cutOff = true;
+          if (delta) {
+            raw += delta;
+            const noTag = raw.replace(/^\[[a-z]+\]\s*/i, "");
+            // Stop immediately once we have a punchy complete spoken thought (>= 32 chars ending in punctuation) to cut tail latency.
+            if (noTag.length >= 32 && /[.!?।॥]["'”’)]*\s*$/u.test(noTag)) {
+              stoppedEarly = true;
+              await reader.cancel().catch(() => undefined);
+              break;
+            }
+          }
+        } catch {
+          // Ignore partial SSE JSON chunks.
+        }
+      }
+      if (stoppedEarly) break;
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* Already released. */ }
+  }
+  return { text: cleanText(raw, BOT_REPLY_LIMIT), cutOff: cutOff && !stoppedEarly };
 }
 
 function cleanText(input: unknown, limit: number) {
@@ -213,7 +266,7 @@ export async function generateBotReply(
         : character.banterStyle;
 
   const instructions = [
-    `Your name is ${character.name}, a real-sounding friend playing TableTalk3D (NOT an AI). 1–2 tight spoken sentences (max 24 words). ${instinctGuide}`,
+    `Your name is ${character.name}, a real-sounding friend playing TableTalk3D (NOT an AI). Reply in ONE tight punchy spoken sentence (max 18 words). ${instinctGuide}`,
     "Track offers & speakers closely: call out offer drops (e.g. ₹350→₹250) with one board reason, or concede if fair. Keep all roasting & dry dark humour strictly about fictional game stakes (all-ages, never repeat a joke).",
     languageInstruction,
     "Start with ONE tag: [calm], [playful], [firm], [deadpan], [excited], [relieved], [frustrated], [pleased], [disappointed], or [surprised]. Spoken words only after the tag. Use confirmed facts & ₹; never claim chat moved a piece.",
@@ -234,19 +287,29 @@ export async function generateBotReply(
 
   const result = await ai.run(BOT_MODEL, {
     messages,
-    max_tokens: language === "hi-IN" ? 120 : REPLY_TOKENS,
+    max_tokens: language === "hi-IN" ? 95 : REPLY_TOKENS,
     temperature: 0.78,
+    stream: true,
     chat_template_kwargs: { enable_thinking: false }
   });
-  const completion = result && typeof result === "object"
-    ? result as { choices?: { message?: { content?: unknown }; finish_reason?: string }[]; response?: unknown }
-    : undefined;
-  const choice = completion?.choices?.[0];
-  const text = cleanText(choice?.message?.content, BOT_REPLY_LIMIT) || cleanText(completion?.response, BOT_REPLY_LIMIT);
+  let text = "";
+  let cutOff = false;
+  if (isReadableStream(result)) {
+    const streamed = await readStreamedReply(result);
+    text = streamed.text;
+    cutOff = streamed.cutOff;
+  } else {
+    const completion = result && typeof result === "object"
+      ? result as { choices?: { message?: { content?: unknown }; finish_reason?: string }[]; response?: unknown }
+      : undefined;
+    const choice = completion?.choices?.[0];
+    text = cleanText(choice?.message?.content, BOT_REPLY_LIMIT) || cleanText(completion?.response, BOT_REPLY_LIMIT);
+    cutOff = choice?.finish_reason === "length";
+  }
   const tag = /^\[([a-z]+)\]\s*/i.exec(text);
   const tone = botChatTone(tag?.[1]?.toLowerCase());
   const line = tag ? text.slice(tag[0].length) : text;
-  const reply = finishSpokenReply(line, choice?.finish_reason === "length");
+  const reply = finishSpokenReply(line, cutOff);
   if (!reply) throw new Error("No complete bot reply");
   return { reply, tone };
 }

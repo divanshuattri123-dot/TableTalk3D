@@ -92,5 +92,19 @@ describe("bot conversation", () => {
     const [, dropInput] = run.mock.calls[3]!;
     expect(dropInput.messages[0]?.content).toContain("dropped offer from ₹350 to ₹250");
     expect(dropInput.messages[0]?.content).toContain("written in Devanagari");
+
+    // SSE ReadableStream stops immediately after the first complete punchy sentence!
+    const enc = new TextEncoder();
+    const sse = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"[playful] Wait, 350 down to 250? Nice try, Golconda stays mine!"},"finish_reason":null}]}\n\n'));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":" And also a second long trailing sentence that should never be waited for."},"finish_reason":"stop"}]}\n\n'));
+        controller.close();
+      }
+    });
+    await expect(generateBotReply({ run: async () => sse }, state, bot, dropReq)).resolves.toEqual({
+      reply: "Wait, 350 down to 250? Nice try, Golconda stays mine!",
+      tone: "playful",
+    });
   });
 });

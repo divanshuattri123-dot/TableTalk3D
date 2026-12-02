@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { BotChatLanguage } from "../network/protocol";
 
-const END_OF_SPEECH_PAUSE_MS = 180;
-const INTERIM_FALLBACK_PAUSE_MS = 720;
+const END_OF_SPEECH_PAUSE_MS = 40;
+const INTERIM_FALLBACK_PAUSE_MS = 480;
 
 // Universal 16kHz PCM WAV VAD & barge-in thresholds (works identically on Edge, Chrome, Firefox, Safari).
 const TARGET_SAMPLE_RATE = 16_000;
-const PREROLL_MS = 300;
+const PREROLL_MS = 220;
 const VAD_START_RMS = 0.011;
 const VAD_KEEP_RMS = 0.008;
-const VAD_SILENCE_STOP_MS = 420;
-const VAD_MAX_CLIP_MS = 9_000;
+const VAD_SILENCE_STOP_MS = 280;
+const VAD_MAX_CLIP_MS = 8_500;
 const VAD_MIN_LOUD_FRAMES = 2;
 const BARGE_IN_RMS = 0.068;
 const BARGE_IN_FRAMES = 4;
@@ -319,8 +319,8 @@ export function useBotCalls(
     };
 
     const flushClip = () => {
-      // Trim trailing dead-air frames (keep ~85ms natural tail) so WAV uploads stay small and STT decodes faster.
-      const trimmedChunks = capturedChunks.slice(0, Math.min(capturedChunks.length, lastLoudChunkIndex + 3));
+      // Trim trailing dead-air frames (keep ~60ms natural tail) so WAV uploads stay small and STT decodes faster.
+      const trimmedChunks = capturedChunks.slice(0, Math.min(capturedChunks.length, lastLoudChunkIndex + 2));
       const validFrames = loudFrames;
       resetCapture();
       if (!active || pausedRef.current || !useWhisperFallback || !latestTranscribe.current) return;

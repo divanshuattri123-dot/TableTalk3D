@@ -61,6 +61,7 @@ export interface BotChatEntry extends BotChatTurn {
   eventKind?: "trade" | "auction" | "jail" | "roll" | "rent" | "win";
   microCue?: BotMicroCue;
   audioPath?: string;
+  audioDataUrl?: string;
   audioLanguage?: BotChatLanguage;
 }
 export const BOT_QUESTION_LIMIT = 320;

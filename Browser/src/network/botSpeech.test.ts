@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AURA1_TTS_MODEL,
   AURA2_TTS_MODEL,
+  bytesToDataUrl,
   canSynthesizeOnServer,
   pcm24kToWav,
   prepareServerSpeechText,
@@ -77,5 +78,6 @@ describe("server neural bot speech synthesis", () => {
     cache.saveCachedAudio(clip, new Uint8Array([1, 2, 3]), "audio/mpeg", 2_000);
     expect(cache.getCachedAudio(clip, 3_000)?.bytes).toEqual(new Uint8Array([1, 2, 3]));
     expect(cache.getClip("c1", 60_000)).toBeUndefined();
+    expect(bytesToDataUrl(new Uint8Array([65, 66, 67]), "audio/mpeg")).toBe("data:audio/mpeg;base64,QUJD");
   });
 });

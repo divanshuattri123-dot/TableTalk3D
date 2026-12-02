@@ -267,6 +267,18 @@ export class RoomVoiceClipCache {
   }
 }
 
+export const INLINE_AUDIO_MAX_BYTES = 75_000;
+
+/** Encodes small synthesized MP3/WAV bytes into a data URL for zero-round-trip <audio> playback from RAM. */
+export function bytesToDataUrl(bytes: Uint8Array, contentType: string): string {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return `data:${contentType};base64,${btoa(binary)}`;
+}
+
 export async function collectStreamBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
