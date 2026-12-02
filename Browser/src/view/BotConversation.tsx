@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { botCharacter } from "../engine/botCharacters";
 import type { Player } from "../engine/types";
 import type { useRoomVoice } from "../network/useRoomVoice";
+import { roomAddress } from "../network/address";
 import { hindiText, hinglishHindiCue } from "../network/protocol";
 import type { BotChatEntry, BotChatLanguage } from "../network/protocol";
 import { createBotUtterance, hasHindiCapableVoice, playBotMicroCue, warmBotSpeech } from "./botVoice";
@@ -34,6 +35,7 @@ interface QueuedSpeech {
   language: BotChatLanguage;
   tone: BotChatEntry["tone"];
   microCue?: BotChatEntry["microCue"];
+  audioUrl?: string;
   priority: boolean;
 }
 
@@ -42,6 +44,14 @@ const REMOTE_SPEECH_DEFER_MS = 1_800;
 const ECHO_MEMORY_MS = 12_000;
 const DUPLICATE_UTTERANCE_MS = 4_500;
 const NOTICE_AUTOHIDE_MS = 5_500;
+// Tiny valid 1-sample silent WAV data URI used inside user gestures to unlock persistent HTMLAudioElement on mobile Safari/Chrome.
+const SILENT_UNLOCK_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+function serverAudioOrigin(): string {
+  if (typeof window === "undefined") return "";
+  const { host, protocol } = roomAddress(import.meta.env.VITE_PARTYKIT_HOST, window.location, import.meta.env.DEV);
+  return `${protocol === "wss" ? "https" : "http"}://${host}`;
+}
 
 function defaultRecognitionLocale(): BotChatLanguage {
   return navigator.language.toLowerCase().startsWith("hi") ? "hi-IN" : "en-IN";
@@ -163,12 +173,55 @@ export function VoiceChannel({
   const startWatchdogRef = useRef<number | undefined>(undefined);
   const cooldownTimerRef = useRef<number | undefined>(undefined);
   const noticeTimerRef = useRef<number | undefined>(undefined);
+  const botAudioRef = useRef<HTMLAudioElement | undefined>(undefined);
+  const audioUnlockedRef = useRef(false);
+  const playbackEpochRef = useRef(0);
 
   remoteSpeakingRef.current = voice.remoteSpeaking;
   speakerOnRef.current = voice.speakerOn;
   userSpeakingRef.current = userSpeaking;
 
   const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+  const stopAudioElement = useCallback(() => {
+    const audio = botAudioRef.current;
+    if (!audio) return;
+    audio.onplaying = null;
+    audio.onended = null;
+    audio.onerror = null;
+    try {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    } catch { /* Ignore media element cleanup errors. */ }
+  }, []);
+
+  const unlockBotAudio = useCallback(() => {
+    if (typeof window === "undefined" || typeof Audio === "undefined") return;
+    if (!botAudioRef.current) {
+      const el = new Audio();
+      el.setAttribute("playsinline", "");
+      el.preload = "none";
+      botAudioRef.current = el;
+    }
+    if (audioUnlockedRef.current || speakingRef.current) return;
+    audioUnlockedRef.current = true;
+    try {
+      const el = botAudioRef.current;
+      el.src = SILENT_UNLOCK_WAV;
+      el.volume = 0;
+      void el.play().then(() => {
+        if (!speakingRef.current) {
+          el.pause();
+          el.volume = 1;
+        }
+      }).catch(() => {
+        audioUnlockedRef.current = false;
+      });
+    } catch {
+      audioUnlockedRef.current = false;
+    }
+  }, []);
 
   // Warm up browser voices early so Chrome/Edge online neural voices are ready before the first bot line.
   useEffect(() => {
@@ -194,6 +247,7 @@ export function VoiceChannel({
   }, [showNotice, voice.error]);
 
   const stopBotSpeech = useCallback(() => {
+    playbackEpochRef.current += 1;
     window.clearTimeout(deferTimerRef.current);
     window.clearTimeout(safetyTimerRef.current);
     window.clearTimeout(startWatchdogRef.current);
@@ -202,15 +256,20 @@ export function VoiceChannel({
     speakingRef.current = false;
     setBotSpeaking(false);
     setRecognitionCooldown(false);
+    stopAudioElement();
     if (canSpeak) {
       try { window.speechSynthesis.cancel(); } catch { /* Ignore synth cancel errors. */ }
     }
-  }, [canSpeak]);
+  }, [canSpeak, stopAudioElement]);
 
   const flushSpeechQueue = useCallback((waitedMs = 0) => {
-    if (!canSpeak || !speakerOnRef.current || speakingRef.current) return;
+    if (!speakerOnRef.current || speakingRef.current) return;
     const next = speechQueueRef.current[0];
     if (!next) return;
+    if (!next.audioUrl && !canSpeak) {
+      speechQueueRef.current.shift();
+      return;
+    }
 
     // Defer briefly if a friend or the local player is actively talking so bots don't interrupt.
     if ((remoteSpeakingRef.current || userSpeakingRef.current) && waitedMs < REMOTE_SPEECH_DEFER_MS) {
@@ -221,6 +280,7 @@ export function VoiceChannel({
 
     speechQueueRef.current.shift();
     speakingRef.current = true;
+    const epoch = ++playbackEpochRef.current;
     setBotSpeaking(true);
     setRecognitionCooldown(true);
     window.clearTimeout(cooldownTimerRef.current);
@@ -232,6 +292,7 @@ export function VoiceChannel({
     ];
 
     const finish = () => {
+      if (epoch !== playbackEpochRef.current) return;
       window.clearTimeout(safetyTimerRef.current);
       window.clearTimeout(startWatchdogRef.current);
       if (!speakingRef.current) return;
@@ -255,22 +316,19 @@ export function VoiceChannel({
       }
     };
 
-    try {
-      if (next.microCue) playBotMicroCue(next.microCue);
+    const launchBrowserSpeech = () => {
+      if (epoch !== playbackEpochRef.current || !speakingRef.current || !speakerOnRef.current) return;
+      if (!canSpeak) { finish(); return; }
       let started = false;
       let retried = false;
       let activeUtterance: SpeechSynthesisUtterance | undefined;
 
-      // Guard against browser speechSynthesis stalls where onend fails to fire on online voices.
-      const maxWait = Math.max(7_500, next.text.length * 145);
-      safetyTimerRef.current = window.setTimeout(finish, maxWait);
-
       const launchUtterance = () => {
-        if (!speakingRef.current || !speakerOnRef.current) return;
+        if (epoch !== playbackEpochRef.current || !speakingRef.current || !speakerOnRef.current) return;
         const utterance = createBotUtterance(next.text, next.botId, next.language, next.tone, voiceMode);
         activeUtterance = utterance;
         utterance.onstart = () => {
-          if (utterance !== activeUtterance) return;
+          if (utterance !== activeUtterance || epoch !== playbackEpochRef.current) return;
           started = true;
           window.clearTimeout(startWatchdogRef.current);
         };
@@ -283,7 +341,7 @@ export function VoiceChannel({
         // Cloud neural voices (Edge/Chrome) occasionally stall silently before onstart; retry once quickly after 1.8s.
         window.clearTimeout(startWatchdogRef.current);
         startWatchdogRef.current = window.setTimeout(() => {
-          if (started || utterance !== activeUtterance || !speakingRef.current || !speakerOnRef.current) return;
+          if (started || utterance !== activeUtterance || epoch !== playbackEpochRef.current || !speakingRef.current || !speakerOnRef.current) return;
           if (!retried) {
             retried = true;
             activeUtterance = undefined;
@@ -303,14 +361,73 @@ export function VoiceChannel({
       } else {
         launchUtterance();
       }
+    };
+
+    try {
+      if (next.microCue) playBotMicroCue(next.microCue);
+      const maxWait = Math.max(8_500, next.text.length * 145);
+      safetyTimerRef.current = window.setTimeout(finish, maxWait);
+
+      // Primary path: play real streaming studio neural audio (Deepgram Aura-2 / Gemini 2.5 Flash TTS) via HTMLAudioElement.
+      if (next.audioUrl && typeof Audio !== "undefined") {
+        if (!botAudioRef.current) {
+          const el = new Audio();
+          el.setAttribute("playsinline", "");
+          el.preload = "none";
+          botAudioRef.current = el;
+        }
+        const audio = botAudioRef.current;
+        let audioStarted = false;
+        let fellBack = false;
+        const fallbackToBrowser = () => {
+          if (fellBack || epoch !== playbackEpochRef.current) return;
+          fellBack = true;
+          window.clearTimeout(startWatchdogRef.current);
+          stopAudioElement();
+          launchBrowserSpeech();
+        };
+
+        audio.onplaying = () => {
+          if (epoch !== playbackEpochRef.current) return;
+          audioStarted = true;
+          window.clearTimeout(startWatchdogRef.current);
+        };
+        audio.onended = () => {
+          if (epoch !== playbackEpochRef.current) return;
+          stopAudioElement();
+          finish();
+        };
+        audio.onerror = () => {
+          if (!audioStarted) fallbackToBrowser();
+          else {
+            stopAudioElement();
+            finish();
+          }
+        };
+
+        window.clearTimeout(startWatchdogRef.current);
+        startWatchdogRef.current = window.setTimeout(() => {
+          if (!audioStarted && epoch === playbackEpochRef.current) fallbackToBrowser();
+        }, 2_400);
+
+        audio.volume = 1;
+        audio.src = next.audioUrl;
+        void audio.play().catch(() => {
+          if (!audioStarted) fallbackToBrowser();
+        });
+        return;
+      }
+
+      launchBrowserSpeech();
     } catch {
       finish();
     }
-  }, [canSpeak, voiceMode]);
+  }, [canSpeak, stopAudioElement, voiceMode]);
 
   // Allow natural human interruption (barge-in): cuts off the bot cleanly mid-sentence without losing echo protection.
   const handleBargeIn = useCallback(() => {
     if (!speakingRef.current) return;
+    playbackEpochRef.current += 1;
     window.clearTimeout(deferTimerRef.current);
     window.clearTimeout(safetyTimerRef.current);
     window.clearTimeout(startWatchdogRef.current);
@@ -322,10 +439,11 @@ export function VoiceChannel({
     if (activeExchangeRef.current) {
       activeExchangeRef.current = { ...activeExchangeRef.current, updatedAt: Date.now() };
     }
+    stopAudioElement();
     if (canSpeak) {
       try { window.speechSynthesis.cancel(); } catch { /* Ignore. */ }
     }
-  }, [canSpeak]);
+  }, [canSpeak, stopAudioElement]);
 
   // Immediately stop bot speech when the speaker toggle is turned off.
   useEffect(() => {
@@ -382,6 +500,10 @@ export function VoiceChannel({
         continue;
       }
 
+      const audioMatchesText = Boolean(entry.audioPath) && (!entry.audioLanguage || entry.audioLanguage === spokenLang)
+        && !(useHindi && entry.commentHi && entry.commentHi !== entry.reply);
+      const audioUrl = audioMatchesText && entry.audioPath ? `${serverAudioOrigin()}${entry.audioPath}` : undefined;
+
       speechQueueRef.current.push({
         id: entry.requestId,
         botId: entry.botId,
@@ -389,6 +511,7 @@ export function VoiceChannel({
         language: spokenLang,
         tone: entry.tone,
         microCue: entry.microCue,
+        audioUrl,
         priority: isDirectReply || entry.eventKind === "trade" || entry.eventKind === "win" || entry.eventKind === "auction",
       });
     }
@@ -476,10 +599,13 @@ export function VoiceChannel({
     }
     const next = !voice.speakerOn;
     voice.toggleSpeaker();
-    if (next && canSpeak) {
-      // Unlock and pre-warm speech synthesis within the user tap gesture so Turn 1 starts immediately.
-      window.speechSynthesis.getVoices();
-      warmBotSpeech(preferredLanguage, voiceMode);
+    if (next) {
+      unlockBotAudio();
+      if (canSpeak) {
+        // Unlock and pre-warm speech synthesis within the user tap gesture so fallback starts immediately.
+        window.speechSynthesis.getVoices();
+        warmBotSpeech(preferredLanguage, voiceMode);
+      }
     }
     setAnnouncement(next ? "Speaker on. Friends and AI players are audible." : "Speaker off. Friends and AI players are muted.");
   };
@@ -488,8 +614,9 @@ export function VoiceChannel({
     const next = !voice.micOn;
     voice.clearError();
     showNotice(undefined);
-    if (next && canSpeak && voice.speakerOn) {
-      warmBotSpeech(preferredLanguage, voiceMode);
+    if (next && voice.speakerOn) {
+      unlockBotAudio();
+      if (canSpeak) warmBotSpeech(preferredLanguage, voiceMode);
     }
     voice.toggleMic();
     setAnnouncement(next ? "Turning microphone on" : "Microphone muted");

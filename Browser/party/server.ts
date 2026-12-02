@@ -4,6 +4,7 @@ import { hindiText } from "../src/network/protocol";
 import type { BotChatEntry, BotChatRequest, ClientMessage, ServerMessage, VoiceClientMessage, VoicePeer, VoiceSignal } from "../src/network/protocol";
 import { generateBotReply, readBotChat } from "./botChat";
 import { botGameReply } from "./botGameVoice";
+import { canSynthesizeOnServer, collectStreamBytes, RoomVoiceClipCache, synthesizeBotSpeechStream } from "./botSpeech";
 import { RoomTableStory } from "./tableStory";
 import { readVoiceTranscribe, transcribeVoiceClip } from "./voiceTranscribe";
 import { SavedRoom } from "./roomStore";
@@ -71,7 +72,7 @@ const asClientMessage = (raw: string): ClientMessage | undefined => {
   }
 };
 
-interface Env { Main: DurableObjectNamespace<GameRoom>; ASSETS: Fetcher; AI?: Ai }
+interface Env { Main: DurableObjectNamespace<GameRoom>; ASSETS: Fetcher; AI?: Ai; GEMINI_API_KEY?: string }
 
 export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
@@ -81,6 +82,7 @@ export class GameRoom extends Server<Env> {
   private recentBotQuestions = new Map<string, number>();
   private lastTranscribeAt = new Map<string, number>();
   private tableStory = new RoomTableStory();
+  private voiceClips = new RoomVoiceClipCache();
 
   async onStart() {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -211,6 +213,85 @@ export class GameRoom extends Server<Env> {
     }
   }
 
+  private attachVoiceClip(entry: BotChatEntry): BotChatEntry {
+    const hasAi = Boolean(this.env.AI);
+    const hasGemini = Boolean(this.env.GEMINI_API_KEY);
+    const audioLang = entry.language ?? (hindiText(entry.reply) ? "hi-IN" : "en-IN");
+    if (!canSynthesizeOnServer(entry.reply, hasAi, hasGemini)) return entry;
+    this.voiceClips.register(entry.requestId, {
+      botId: entry.botId,
+      text: entry.reply,
+      language: audioLang,
+      tone: entry.tone,
+    });
+    return {
+      ...entry,
+      audioPath: `/parties/main/${encodeURIComponent(this.name)}?voice=${encodeURIComponent(entry.requestId)}`,
+      audioLanguage: audioLang,
+    };
+  }
+
+  async onRequest(request: Request): Promise<Response> {
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Range",
+    };
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    const url = new URL(request.url);
+    const clipId = url.searchParams.get("voice");
+    if (request.method !== "GET" || !clipId) {
+      return new Response("Not found", { status: 404, headers: cors });
+    }
+    const clip = this.voiceClips.getClip(clipId);
+    if (!clip) return new Response("Voice clip expired", { status: 404, headers: cors });
+
+    const cached = this.voiceClips.getCachedAudio(clip);
+    if (cached) {
+      return new Response(cached.bytes, {
+        status: 200,
+        headers: {
+          ...cors,
+          "Content-Type": cached.contentType,
+          "Content-Length": String(cached.bytes.byteLength),
+          "Accept-Ranges": "none",
+          "Cache-Control": "private, max-age=30",
+        },
+      });
+    }
+
+    const result = await synthesizeBotSpeechStream(clip, {
+      ai: this.env.AI as unknown as { run(model: string, input: Record<string, unknown>, options?: { returnRawResponse?: boolean }): Promise<unknown> } | undefined,
+      geminiApiKey: this.env.GEMINI_API_KEY,
+    });
+    if (!result) return new Response("Voice synthesis unavailable", { status: 503, headers: cors });
+
+    if ("bytes" in result) {
+      this.voiceClips.saveCachedAudio(clip, result.bytes, result.contentType);
+      return new Response(result.bytes, {
+        status: 200,
+        headers: {
+          ...cors,
+          "Content-Type": result.contentType,
+          "Content-Length": String(result.bytes.byteLength),
+          "Accept-Ranges": "none",
+          "Cache-Control": "private, max-age=30",
+        },
+      });
+    }
+
+    const [clientStream, cacheStream] = result.stream.tee();
+    this.ctx.waitUntil(
+      collectStreamBytes(cacheStream)
+        .then(bytes => this.voiceClips.saveCachedAudio(clip, bytes, result.contentType))
+        .catch(() => undefined),
+    );
+    return new Response(clientStream, {
+      status: 200,
+      headers: { ...cors, "Content-Type": result.contentType, "Cache-Control": "no-store" },
+    });
+  }
+
   private announceGameVoice(previous: GameState, state: GameState, action: GameAction) {
     const { auctionClosed } = this.tableStory.recordAction(previous, state, action);
     const comment = botGameReply(previous, state, action, { story: this.tableStory, auctionClosed });
@@ -218,7 +299,8 @@ export class GameRoom extends Server<Env> {
     const listeners = this.voiceConnections();
     if (!listeners.length) return;
     this.lastGameVoice = Date.now();
-    for (const link of listeners) this.send(link, { type: "bot_chat_reply", entry: comment.entry });
+    const entry = this.attachVoiceClip(comment.entry);
+    for (const link of listeners) this.send(link, { type: "bot_chat_reply", entry });
   }
 
   private async replyToBotChat(sender: Connection<SeatConnection>, request: BotChatRequest) {
@@ -250,10 +332,10 @@ export class GameRoom extends Server<Env> {
       // Inference stays outside the saved move queue and the deterministic rules engine.
       const { reply, tone } = await generateBotReply(ai, state, bot, request, this.tableStory.snapshotForBot(bot.id));
       this.tableStory.recordSpokenTurn(state, player.id, bot.id, request.text, reply);
-      const entry: BotChatEntry = {
+      const entry: BotChatEntry = this.attachVoiceClip({
         requestId: request.requestId, botId: bot.id, playerId: player.id, question: request.text, reply, tone,
         language: hindiText(reply) ? "hi-IN" : request.language
-      };
+      });
       const seats = new Set(this.room.state.players.filter(p => !p.bot).map(p => p.id));
       for (const link of this.getConnections<SeatConnection>()) {
         if (link.readyState === 1 && link.state?.seat && seats.has(link.state.seat)) this.send(link, { type: "bot_chat_reply", entry });

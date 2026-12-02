@@ -137,5 +137,17 @@ describe("bot voice selection", () => {
     expect(firm.rate).toBeLessThan(tara.rate);
     expect(firm.pitch).toBeLessThan(tara.pitch);
     expect(getVoices).toHaveBeenCalledTimes(3);
+
+    // Neural voices must keep natural human formants (pitch near 1.0, never warped to 0.77 or 1.24).
+    const neuralVoices = [
+      voice("Microsoft स्वरा Online (Natural) - Hindi (India)", "hi-IN", false),
+      voice("Microsoft मधुर Online (Natural) - Hindi (India)", "hi-IN", false),
+      voice("Microsoft Emma Multilingual Online (Natural) - English (United States)", "en-US", false),
+    ];
+    vi.stubGlobal("window", { speechSynthesis: { getVoices: () => neuralVoices } });
+    const arjunNeural = createBotUtterance("वाह, क्या चाल है।", "ai-2", "hi-IN", "deadpan", "bilingual");
+    const taraNeural = createBotUtterance("धमाका!", "ai-3", "hi-IN", "excited", "bilingual");
+    expect(arjunNeural.pitch).toBeGreaterThanOrEqual(0.96);
+    expect(taraNeural.pitch).toBeLessThanOrEqual(1.04);
   });
 });

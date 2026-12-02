@@ -195,12 +195,22 @@ export function createBotUtterance(
   const voice = selectBotVoice(window.speechSynthesis.getVoices(), botId, language, mode);
   if (voice) utterance.voice = voice;
 
-  // Hindi-native voices (Swara/Madhur) speak English slightly more deliberately; add a small cadence lift for English lines.
+  // Neural/online voices sound dramatically more human when kept near their native pitch (~1.0);
+  // aggressive DSP pitch shifts (e.g. 0.77 or 1.24) distort neural formants and make them sound robotic.
+  const isNeuralVoice = Boolean(voice && (!voice.localService || /natural|neural|online|google|enhanced|premium/i.test(voice.name)));
   const hiVoiceSpeakingEnglish = Boolean(voice && voice.lang.toLowerCase().startsWith("hi") && language === "en-IN");
-  const rateBoost = hiVoiceSpeakingEnglish ? 0.06 : 0;
+  const rateBoost = hiVoiceSpeakingEnglish ? 0.05 : 0;
 
-  utterance.rate = Math.max(0.76, Math.min(1.28, Number((character.rate + expression.rate + rateBoost).toFixed(2))));
-  utterance.pitch = Math.max(0.68, Math.min(1.36, Number((character.pitch + expression.pitch).toFixed(2))));
+  if (isNeuralVoice) {
+    // Preserve natural human timbre with subtle conversational cadence & tiny pitch nuance only.
+    const naturalRate = 1 + (character.rate - 1) * 0.6 + expression.rate * 0.55 + rateBoost;
+    const naturalPitch = 1 + (character.pitch - 1) * 0.12 + expression.pitch * 0.22;
+    utterance.rate = Math.max(0.9, Math.min(1.12, Number(naturalRate.toFixed(2))));
+    utterance.pitch = Math.max(0.96, Math.min(1.04, Number(naturalPitch.toFixed(2))));
+  } else {
+    utterance.rate = Math.max(0.76, Math.min(1.28, Number((character.rate + expression.rate + rateBoost).toFixed(2))));
+    utterance.pitch = Math.max(0.68, Math.min(1.36, Number((character.pitch + expression.pitch).toFixed(2))));
+  }
   return utterance;
 }
 

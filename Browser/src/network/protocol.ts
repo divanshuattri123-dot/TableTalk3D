@@ -60,6 +60,8 @@ export interface BotChatEntry extends BotChatTurn {
   targetPlayerId?: string;
   eventKind?: "trade" | "auction" | "jail" | "roll" | "rent" | "win";
   microCue?: BotMicroCue;
+  audioPath?: string;
+  audioLanguage?: BotChatLanguage;
 }
 export const BOT_QUESTION_LIMIT = 320;
 export const BOT_REPLY_LIMIT = 560;
