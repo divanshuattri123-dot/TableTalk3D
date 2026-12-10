@@ -90,6 +90,8 @@
 .mobile-lobby-title p { font-size:10px; margin:4px 0 0; }
 .mobile-lobby-title .studio-return { display:inline-flex; align-items:center; min-height:28px; color:white; font-size:12px; font-weight:750; pointer-events:auto; }
 .lobby-rules-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
+.lobby-rules-select { min-height:44px; max-width:100%; padding:7px 13px; border:1px solid #9aafb9; border-radius:22px; background:#fff; color:#334c59; font-family:inherit; font-size:12px; font-weight:800; }
+.lobby-rules-select:disabled { opacity:1; }
 .lobby-rule-buttons { display:flex; flex-wrap:wrap; justify-content:center; border:1px solid #c1cbd0; border-radius:24px; padding:3px; background:#e1e7e9; }
 .lobby-rule-buttons button { min-height:44px; padding:7px 13px; border:0; border-radius:20px; color:#4a6171; background:transparent; font-size:11px; font-weight:800; }
 .lobby-rule-buttons button[aria-pressed="true"] { background:#fff; box-shadow:0 2px 2px #57677442; color:#d7233a; }
