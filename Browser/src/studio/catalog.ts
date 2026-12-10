@@ -1,4 +1,5 @@
 const base = import.meta.env.BASE_URL;
+export const presidentPreviewAvailable = import.meta.env.DEV || Boolean(import.meta.env.VITE_PRESIDENT_HOST);
 
 export interface StudioGame {
   name: string;
@@ -6,14 +7,14 @@ export interface StudioGame {
   description: string;
   artwork: { src: string; alt: string; width: number; height: number };
   destination: string;
-  status: "released" | "coming-soon";
+  status: "released" | "preview" | "coming-soon";
   theme: "tabletop" | "strategy";
 }
 
 export const presidentSimulator: StudioGame = {
   name: "President Simulator",
-  genre: "Political strategy",
-  description: "Lead a fictional country and decide what to fund, which reforms to pursue, and how far to compromise.",
+  genre: "Multiplayer political strategy · 2–4 players",
+  description: "Lead a fictional country, bargain with other presidents, and make it to election day with voters behind you.",
   artwork: {
     src: base + "art/studio-president.webp",
     alt: "A cabinet table overlooking the waterfront of a fictional capital at dusk",
@@ -21,7 +22,7 @@ export const presidentSimulator: StudioGame = {
     height: 810
   },
   destination: "./president.html",
-  status: "coming-soon",
+  status: presidentPreviewAvailable ? "preview" : "coming-soon",
   theme: "strategy"
 };
 

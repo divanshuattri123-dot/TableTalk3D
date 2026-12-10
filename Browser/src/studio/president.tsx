@@ -1,12 +1,12 @@
 import { createRoot } from "react-dom/client";
-import { presidentSimulator as game } from "./catalog";
-import { GameStatus, StudioLayout } from "./StudioLayout";
+import { presidentPreviewAvailable, presidentSimulator as game } from "./catalog";
+import { GameStatus, StudioArrow, StudioLayout } from "./StudioLayout";
 
 const decisions = [
-  ["Budget", "Decide which public services get funded when there isn’t enough money for every promise."],
-  ["Domestic policy", "Choose which reforms to pursue and weigh who benefits from each decision."],
-  ["Diplomacy", "Negotiate with neighboring governments, manage tensions, and choose your allies."],
-  ["Public approval", "Watch how voters respond as your decisions and compromises take effect."]
+  ["Budget", "Set a tax rate, fund services and infrastructure, and keep enough cash for a possible council levy."],
+  ["Laws", "Choose up to one reform each round. Enacted laws keep shaping your country’s economy and public approval."],
+  ["Diplomacy", "Offer other presidents a deal in credits or food and vote on a shared response to each crisis."],
+  ["Election", "Lead for eight rounds. Your final score weighs approval, the economy, remaining reserves, and completed accords."]
 ];
 
 createRoot(document.getElementById("root")!).render(
@@ -19,12 +19,13 @@ createRoot(document.getElementById("root")!).render(
           <GameStatus status={game.status} />
           <h1 id="president-name">{game.name}</h1>
           <p>{game.description}</p>
+          {presidentPreviewAvailable && <a className="studio-cta president-play" href="./president-game.html">Play multiplayer <StudioArrow /></a>}
         </div>
       </section>
       <section className="president-concept" aria-labelledby="president-concept-heading">
         <div className="president-concept-intro">
-          <h2 id="president-concept-heading">The decisions ahead</h2>
-          <p>President Simulator is in development. Here are the decisions we’re designing the game around.</p>
+          <h2 id="president-concept-heading">Your term in office</h2>
+          <p>{presidentPreviewAvailable ? "Invite 2–4 players. Every president plans at the same time, with up to two minutes to lock each round." : "President Simulator is in development."}</p>
         </div>
         <dl className="president-briefs">
           {decisions.map(([name, detail]) => <div key={name}><dt>{name}</dt><dd>{detail}</dd></div>)}

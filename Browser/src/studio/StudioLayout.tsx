@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { StudioGame } from "./catalog";
 import "./studio.css";
 
 export function StudioLayout({ children, gamesPage = false }: { children: ReactNode; gamesPage?: boolean }) {
@@ -21,8 +22,10 @@ export function StudioLayout({ children, gamesPage = false }: { children: ReactN
   );
 }
 
-export function GameStatus({ status }: { status: "released" | "coming-soon" }) {
-  return <span className={`studio-status ${status}`}>{status === "released" ? "Available now" : "Coming Soon"}</span>;
+const statuses = { released: "Available now", preview: "Playable preview", "coming-soon": "Coming Soon" };
+
+export function GameStatus({ status }: { status: StudioGame["status"] }) {
+  return <span className={`studio-status ${status}`}>{statuses[status]}</span>;
 }
 
 export function StudioArrow() {

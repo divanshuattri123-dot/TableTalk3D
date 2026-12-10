@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:president": "wrangler dev --config wrangler.president.jsonc --port 8792",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test:rooms": "node scripts/verify-room.mjs",

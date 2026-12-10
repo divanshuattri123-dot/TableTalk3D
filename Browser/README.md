@@ -6,9 +6,15 @@ Studio: <https://divanshuattri123-dot.github.io/TableTalk3D/>
 
 - `/` lists the studio's games.
 - `/play.html` opens the Table Talk 3D lobby. Old `/?room=ABCD` invites still open the same room.
-- `/president.html` introduces President Simulator while it is in development.
+- `/president.html` introduces President Simulator. Its **Play multiplayer** link opens `/president-game.html`.
 
 The paths above are relative to the site's base URL. Update `src/studio/catalog.ts` to add a game card. Each entry defines the title, genre, description, artwork, destination, release status, and visual theme. For another standalone page, add its HTML entry to `vite.config.ts`.
+
+## President Simulator preview
+
+Two to four presidents join with a six-letter room code. Every player sets taxes, chooses services and infrastructure spending, and can draft one law per round. Trade food and credits through bilateral offers. Council votes resolve a shared crisis and may draw a levy from every country. A round ends when everyone locks their budget or the two-minute deadline arrives. After eight rounds the election score combines approval, economy, reserves, food, and completed accords.
+
+From `Browser/`, run `npm run dev:president` in one terminal and `npm run dev` in another. Open `/president.html` and create a room. Use a separate browser profile or device to join as a second president. For LAN testing, pass `-- --ip 0.0.0.0` to `npm run dev:president` and use the Vite LAN address on each device. You can set `VITE_PRESIDENT_HOST` before building or starting Vite to use a different Worker. The Worker is configured in `wrangler.president.jsonc` and stores rooms independently of Table Talk.
 
 ## Table Talk 3D
 

@@ -12,7 +12,7 @@ export default defineConfig({
   build: {
     target: "chrome91",
     rolldownOptions: {
-      input: packaged ? resolve("index.html") : [resolve("index.html"), gameEntry, resolve("president.html")]
+      input: packaged ? resolve("index.html") : [resolve("index.html"), gameEntry, resolve("president.html"), resolve("president-game.html")]
     }
   },
   css:{postcss:{plugins:[{postcssPlugin:'android-viewport-fallback',Declaration(declaration:Declaration){

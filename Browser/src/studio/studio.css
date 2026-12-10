@@ -219,6 +219,8 @@ a:focus-visible { outline: 2px solid #f9d999; outline-offset: 5px; }
 .president-hero-copy { padding: clamp(20px, 5vw, 69px); }
 .president-hero h1 { max-width: 10ch; margin-top: 14px; font-size: clamp(3.15rem, 9.8vw, 8.1rem); }
 .president-hero-copy p { max-width: 47ch; margin: 16px 0 0; color: #f7eee1; font-size: clamp(1rem, 2vw, 1.17rem); line-height: 1.55; }
+.president-hero-copy .president-play { margin-top: 23px; background: var(--accent); color: var(--action-ink); }
+.president-hero-copy .president-play:hover { background: #ffe0b2; }
 
 .president-concept {
   display: grid;
