@@ -21,15 +21,17 @@ it('includes an AI option in the desktop lobby and disables adding at six seats'
   const html=renderToStaticMarkup(createElement(BotLobbyControls,{game,localId:'h',sendAction:vi.fn()}));expect(html).toContain('Add AI player');expect(html).toContain('disabled');expect(html).toContain('Remove AI Zoya');
 });
 
-it('enables the Mayor selector only after the new lobby has saved its defaults', () => {
+it('enables the mobile rules selector only after the new lobby has saved its defaults', () => {
   const state = host();
   const props = { game: state, localId: 'h', isHost: true, sendAction: vi.fn(), onCopy: vi.fn(), copied: false, colorPicker: null };
-  const button = (options: typeof props & { configuringMap?: boolean }) =>
-    renderToStaticMarkup(createElement(MobileLobby, options)).match(/<button[^>]*>Mayor<\/button>/)?.[0];
-  expect(button(props)).toContain('disabled');
+  const markup = (options: typeof props & { configuringMap?: boolean }) => renderToStaticMarkup(createElement(MobileLobby, options));
+  const selector = /<select[^>]*aria-label="Rules mode"[^>]*>/;
+  expect(markup(props).match(selector)?.[0]).toContain('disabled');
   const classic = reduceGame(state, { type: 'SET_MODE', playerId: 'h', mode: 'classic' });
-  expect(button({ ...props, game: classic, configuringMap: true })).toContain('disabled');
-  expect(button({ ...props, game: classic })).not.toContain('disabled');
+  expect(markup({ ...props, game: classic, configuringMap: true }).match(selector)?.[0]).toContain('disabled');
+  const ready = markup({ ...props, game: classic });
+  expect(ready.match(selector)?.[0]).not.toContain('disabled');
+  expect(ready).toContain('<option value="mayor">Mayor Mode</option>');
 });
 
 it('exposes the pre-game AI voice language selector in desktop and mobile lobbies and enforces host-only SET_BOT_LANGUAGE', () => {
