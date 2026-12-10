@@ -2,9 +2,7 @@
 
 Unity rendering project for the TableTalk multiplayer property game.
 
-The browser game is published at
-<https://divanshuattri123-dot.github.io/TableTalk3D/>. Its React/Vite source,
-engine, tests and automatic GitHub Pages workflow live in [`Browser/`](Browser/).
+The [Table Talk Productions website](https://divanshuattri123-dot.github.io/TableTalk3D/) links to Table Talk 3D and introduces President Simulator. The React/Vite website, browser game, engine, and tests live in [`Browser/`](Browser/).
 The site uses the free Cloudflare Worker at
 `table-talk-realtime.divanshuattri123.workers.dev` for multiplayer rooms and
 large game assets; GitHub Pages hosts the static website only.

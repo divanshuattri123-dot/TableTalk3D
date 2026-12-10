@@ -161,3 +161,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 
 @media (max-width: 500px) { .deed-actions button { min-height: 38px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
+.lobby-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.studio-return { white-space: nowrap; }
+.lobby-heading .studio-return { color: #244638; font-size: .8rem; font-weight: 750; }

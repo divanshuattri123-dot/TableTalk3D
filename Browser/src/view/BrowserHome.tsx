@@ -10,6 +10,7 @@ import { GROUP_COLORS } from "./palette";
 import { usePublisher } from "../publisher/PublisherShell";
 import { flushCloudAccount, usesCloudAccount } from "../network/accountStorage";
 import { CHATGPT_GAME_URL } from "../platform";
+import StudioLink from "./StudioLink";
 
 const DEED_STRIP_COLORS = [
   GROUP_COLORS.brown,
@@ -115,6 +116,7 @@ export default function BrowserHome({
               <p className="bh-subtitle">2–6 players · Live 3D property trading</p>
             </div>
             <nav className="bh-top-actions" aria-label="Table setup and menu">
+              <StudioLink className="bh-top-btn studio-return" />
               <button
                 type="button"
                 className="bh-top-btn bh-map-pill"

@@ -61,6 +61,7 @@ import {STORE_PRODUCTS} from './publisher/catalog';
 import {playerId as randomId} from './compat';
 import useMobileInterface from "./view/useMobileInterface";
 import { isPackagedHome, nativeMobileShell, PUBLIC_GAME_URL, roomCodeFromSearch, roomShareUrl } from "./platform";
+import StudioLink from "./view/StudioLink";
 import { enterGameFullscreen, exitGameFullscreen, fullscreenActive, releaseGameOrientation } from "./view/fullscreen";
 import LandscapeGate from "./view/LandscapeGate";
 import { useGameRoom } from "./network/useGameRoom";
@@ -552,7 +553,7 @@ function Lobby({
   const duplicateColours = game.players.some(player => isPlayerColorTaken(game.players, player.color, player.id));
   return (
     <section className="lobby-panel">
-      <p className="eyebrow">Seats at the table</p>
+      <div className="lobby-heading"><p className="eyebrow">Seats at the table</p><StudioLink className="studio-return" /></div>
       <h2>{game.players.length} / 6 players</h2>
       <button type="button" className="lobby-world-trigger" disabled={isHost && !canConfigure} onClick={()=>setMaps(true)}>Choose 3D map</button>
       {maps&&<MapPicker world={game.world} city={game.city} disabled={!canConfigure} onWorld={world=>sendAction({type:'SET_WORLD',playerId:localId,world})} onCity={city=>sendAction({type:'SET_CITY',playerId:localId,city})} onClose={()=>setMaps(false)}/>}

@@ -1,6 +1,16 @@
-# TableTalk browser game
+# Table Talk Productions
 
-Play: <https://divanshuattri123-dot.github.io/TableTalk3D/>
+Studio: <https://divanshuattri123-dot.github.io/TableTalk3D/>
+
+## Studio pages
+
+- `/` lists the studio's games.
+- `/play.html` opens the Table Talk 3D lobby. Old `/?room=ABCD` invites still open the same room.
+- `/president.html` introduces President Simulator while it is in development.
+
+The paths above are relative to the site's base URL. Update `src/studio/catalog.ts` to add a game card. Each entry defines the title, genre, description, artwork, destination, release status, and visual theme. For another standalone page, add its HTML entry to `vite.config.ts`.
+
+## Table Talk 3D
 
 This is the India edition of a classic property-trading board game: Kochi,
 Chennai, Bengaluru, Kolkata, Hyderabad, Jaipur, Delhi and Mumbai form the main
