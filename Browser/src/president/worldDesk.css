@@ -1,0 +1,27 @@
+.pres-atlas-section { margin: 20px 0; }
+.pres-atlas-section > p { margin: 8px 0 15px; max-width: 75ch; }
+.pres-world-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(215px, .8fr); gap: 14px; align-items: start; }
+.pres-nation-sheet { scroll-margin-top: 12px; padding: clamp(12px, 2vw, 19px); border: 1px solid var(--pres-rule); border-radius: 7px; background: #182733; }
+.pres-nation-profile h3 { font: 500 clamp(1.45rem, 3vw, 2.2rem)/1.1 Georgia, serif; }
+.pres-nation-profile p:not(.pres-eyebrow) { margin: 8px 0 13px; font-size: .9rem; }
+.pres-nation-stats { margin: 10px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 9px 7px; }
+.pres-nation-stats dt { color: var(--pres-muted); font-size: .74rem; }
+.pres-nation-stats dd { margin: 3px 0 0; color: var(--pres-paper); font-size: 1.03rem; font-weight: 700; }
+.pres-nation-actions { display: grid; gap: 11px; padding-top: 12px; margin-top: 14px; border-top: 1px solid var(--pres-rule); }
+.pres-policy-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pres-policy-line strong { flex: 1 1 110px; color: var(--pres-paper); font-size: .9rem; }
+.pres-foreign-option { padding-top: 10px; border-top: 1px solid var(--pres-rule); }
+.pres-foreign-option p { margin: 0 0 8px; font-size: .85rem; }
+.pres-app .pres-sanction { border-color: #df9b87; color: #ffd1be; }
+.pres-app .pres-sanction:enabled:hover { background: #df9b87; color: #221616; }
+.pres-treaty-brief { border: 1px solid var(--pres-rule); border-radius: 6px; margin-bottom: 14px; padding: 0 10px; }
+.pres-treaty-brief summary { display: list-item; padding: 11px 3px; color: var(--pres-gold); font-weight: 650; cursor: pointer; }
+.pres-treaty-brief ul { margin: 7px 0 12px; padding-left: 23px; color: var(--pres-muted); line-height: 1.55; }
+.pres-app .pres-foreign-budget { padding: 8px 10px; border-left: 2px solid var(--pres-gold); }
+.pres-desk-work .pres-atlas-section { margin: 0; }
+@media (min-width: 761px) and (max-width: 1160px), (max-width: 640px) {
+  .pres-world-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 440px) {
+  .pres-nation-actions .pres-primary { width: 100%; }
+}

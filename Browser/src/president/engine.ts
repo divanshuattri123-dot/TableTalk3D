@@ -1,6 +1,18 @@
+import { getCrisis } from "./crises";
+import { getNation, NATIONS } from "./world";
+
+export { getCrisis } from "./crises";
+export type { Crisis } from "./crises";
+
 export const TOTAL_ROUNDS = 8;
 export const ROUND_MS = 120_000;
 export const FOOD_CAPACITY = 30;
+export const ALLIANCE_CREDITS = 2;
+export const ALLIANCE_FOOD = 1;
+export const SANCTION_COST = 2;
+export const SANCTION_APPROVAL_COST = 1;
+export const SANCTION_TREASURY_LOSS = 3;
+const MAX_PLAYERS = 4;
 
 export const LAWS = [
   { id: "housing", title: "Homes Guarantee", description: "+7 approval immediately", cost: 5, approval: 7, economy: 0, food: 0 },
@@ -27,6 +39,7 @@ export interface Country {
   id: string;
   name: string;
   country: string;
+  countryId?: string;
   treasury: number;
   food: number;
   harvest: number;
@@ -38,17 +51,9 @@ export interface Country {
 
 export interface Transfer { credits: number; food: number }
 export interface Offer { id: string; from: string; to: string; give: Transfer; want: Transfer }
-
-type Effects = { approval?: number; economy?: number; food?: number };
-
-export interface Crisis {
-  title: string;
-  description: string;
-  proposal: string;
-  cost: number;
-  impact: Effects;
-  relief: Effects;
-}
+export interface Alliance { a: string; b: string }
+export interface AllianceOffer { from: string; to: string }
+export interface Sanction { from: string; to: string; expiresRound: number }
 
 export interface RoundRecap {
   round: number;
@@ -61,6 +66,7 @@ export interface RoundRecap {
 
 interface SharedState {
   room: string;
+  crisisSeed?: string;
   phase: "lobby" | "planning" | "finished";
   round: number;
   deadline: number | null;
@@ -77,21 +83,37 @@ export interface PresidentState extends SharedState {
   plans: Partial<Record<string, Plan>>;
   votes: Partial<Record<string, boolean>>;
   nextOffer: number;
+  alliances?: Alliance[];
+  allianceOffers?: AllianceOffer[];
+  sanctions?: Sanction[];
+  allianceProposedIds?: string[];
+  sanctionIssuedIds?: string[];
 }
 
 export interface PresidentSnapshot extends SharedState {
   lockedIds: string[];
   myPlan: Plan | null;
   myVote: boolean | null;
+  alliances: Alliance[];
+  allianceOffers: AllianceOffer[];
+  sanctions: Sanction[];
+  canProposeAlliance: boolean;
+  canIssueSanction: boolean;
 }
 
 export type PlayerCommand =
   | { type: "start" }
+  | { type: "choose-country"; countryId: string }
   | { type: "vote"; support: boolean }
   | { type: "lock"; plan: Plan }
   | { type: "offer"; to: string; give: Transfer; want: Transfer }
   | { type: "respond"; offerId: string; accept: boolean }
-  | { type: "withdraw"; offerId: string };
+  | { type: "withdraw"; offerId: string }
+  | { type: "propose-alliance"; to: string }
+  | { type: "respond-alliance"; from: string; accept: boolean }
+  | { type: "leave-alliance"; with: string }
+  | { type: "sanction"; to: string }
+  | { type: "lift-sanction"; to: string };
 
 export type PresidentAction =
   | { type: "join"; playerId: string; name: string }
@@ -104,79 +126,17 @@ const hasOwn = (record: object, key: string) => Object.prototype.hasOwnProperty.
 const isAmount = (value: unknown, maximum = Number.MAX_SAFE_INTEGER): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= maximum;
 
-const countries = [
-  { country: "Bellhaven", treasury: 37, food: 7, harvest: 5 },
-  { country: "Verden Reach", treasury: 28, food: 12, harvest: 7 },
-  { country: "Sable Coast", treasury: 34, food: 9, harvest: 6 },
-  { country: "Riverfell", treasury: 31, food: 11, harvest: 6 }
-];
-
-const crises: readonly Crisis[] = [
-  {
-    title: "Shipping backlog",
-    description: "A port shutdown costs every country 2 food this round.",
-    proposal: "Open an emergency shipping lane to restore those 2 food.",
-    cost: 2, impact: { food: -2 }, relief: { food: 2 }
-  },
-  {
-    title: "Drought front",
-    description: "Low rainfall cuts every harvest by 4 food this round.",
-    proposal: "Pool grain reserves to give every country 5 food.",
-    cost: 4, impact: { food: -4 }, relief: { food: 5 }
-  },
-  {
-    title: "Energy price shock",
-    description: "Fuel prices cut 4 economy in every country.",
-    proposal: "Buy fuel jointly to recover those 4 economy.",
-    cost: 4, impact: { economy: -4 }, relief: { economy: 4 }
-  },
-  {
-    title: "Hospital surge",
-    description: "Overloaded clinics cost every leader 6 approval.",
-    proposal: "Fund emergency medical teams to restore those 6 approval.",
-    cost: 4, impact: { approval: -6 }, relief: { approval: 6 }
-  },
-  {
-    title: "Regional floods",
-    description: "Flooding costs each country 2 food and 2 economy.",
-    proposal: "Fund recovery teams for 2 food and 3 economy per country.",
-    cost: 5, impact: { food: -2, economy: -2 }, relief: { food: 2, economy: 3 }
-  },
-  {
-    title: "Trade fair",
-    description: "A regional trade fair opens an optional investment opportunity.",
-    proposal: "Host a joint trade mission to gain 4 economy per country.",
-    cost: 4, impact: {}, relief: { economy: 4 }
-  },
-  {
-    title: "Credit squeeze",
-    description: "A regional slowdown costs every country 3 economy.",
-    proposal: "Open a mutual credit facility for 3 economy and 1 approval each.",
-    cost: 5, impact: { economy: -3 }, relief: { economy: 3, approval: 1 }
-  },
-  {
-    title: "Cost-of-living squeeze",
-    description: "Rising prices cost each country 3 food and 3 approval.",
-    proposal: "Back a regional food purchase for 3 food and 2 approval each.",
-    cost: 3, impact: { food: -3, approval: -3 }, relief: { food: 3, approval: 2 }
-  }
-];
-
 const TAXES = { low: { revenue: 7, approval: 3 }, standard: { revenue: 10, approval: 0 }, high: { revenue: 14, approval: -5 } };
 const PUBLIC_SERVICES = [-5, -1, 3, 6];
 const INVESTMENT = [-2, 0, 3, 6];
 
-export function getCrisis(round: number): Crisis {
-  return crises[round - 1] ?? crises[0];
-}
-
-export function estimateBudget(country: Country, plan: Plan, round?: number) {
+export function estimateBudget(country: Country, plan: Plan, round?: number, crisisSeed?: string) {
   const law = LAWS.find(entry => entry.id === plan.law && !country.laws.includes(entry.id));
   const tax = TAXES[plan.tax];
   const revenue = tax.revenue + Math.floor(country.economy / 20) + (country.laws.includes("revenue") ? 2 : 0);
   const spending = 3 * (plan.services + plan.investment) + (law?.cost ?? 0);
   const treasury = country.treasury + revenue - spending;
-  const councilReserve = round === undefined ? 0 : getCrisis(round).cost;
+  const councilReserve = round === undefined ? 0 : getCrisis(round, crisisSeed).cost;
   const foodDelta = country.harvest - 6 + (country.laws.includes("grain") ? 1 : 0) + (law?.food ?? 0);
   return {
     revenue, spending, treasury, councilReserve, affordable: treasury >= councilReserve,
@@ -193,16 +153,23 @@ export function scoreCountry(country: Country) {
 
 export function createPresidentRoom(room: string): PresidentState {
   return {
-    room, phase: "lobby", round: 0, deadline: null, hostId: null, countries: [],
+    room, crisisSeed: room, phase: "lobby", round: 0, deadline: null, hostId: null, countries: [],
     winnerIds: [], headlines: [], lastRound: null, offers: [], accordIds: [], plans: {}, votes: {}, nextOffer: 1
   };
 }
 
 export function viewPresidentRoom(state: PresidentState, viewerId: string): PresidentSnapshot {
-  const { plans, votes, nextOffer: _nextOffer, ...shared } = state;
+  const { plans, votes, nextOffer: _nextOffer, alliances = [], allianceOffers = [], sanctions = [],
+    allianceProposedIds = [], sanctionIssuedIds = [], ...shared } = state;
   return {
     ...shared,
+    countries: shared.countries.map(country => country.countryId ? country : { ...country, countryId: nationId(country) }),
     offers: shared.offers.filter(offer => offer.from === viewerId || offer.to === viewerId),
+    alliances,
+    allianceOffers: allianceOffers.filter(offer => offer.from === viewerId || offer.to === viewerId),
+    sanctions: sanctions.filter(sanction => sanction.expiresRound >= state.round),
+    canProposeAlliance: !allianceProposedIds.includes(viewerId),
+    canIssueSanction: !sanctionIssuedIds.includes(viewerId),
     lockedIds: Object.keys(plans),
     myPlan: hasOwn(plans, viewerId) ? plans[viewerId] ?? null : null,
     myVote: hasOwn(votes, viewerId) ? votes[viewerId] ?? null : null
@@ -213,26 +180,30 @@ function addHeadline(state: PresidentState, headline: string): PresidentState {
   return { ...state, headlines: [...state.headlines, headline].slice(-24) };
 }
 
-function defaultBudget(country: Country, round: number): Plan {
-  const investment = [2, 1, 0].find(level => estimateBudget(country, { ...DEFAULT_PLAN, investment: level }, round).affordable);
+function defaultBudget(country: Country, round: number, crisisSeed?: string): Plan {
+  const investment = [2, 1, 0].find(level => estimateBudget(country, { ...DEFAULT_PLAN, investment: level }, round, crisisSeed).affordable);
   return investment === undefined ? { ...DEFAULT_PLAN, services: 1, investment: 0 } : { ...DEFAULT_PLAN, investment };
 }
 
 function resolveRound(state: PresidentState, now: number): PresidentState {
-  const crisis = getCrisis(state.round);
+  const crisis = getCrisis(state.round, state.crisisSeed);
   const yes = Object.values(state.votes).filter(vote => vote === true).length;
   const no = Object.values(state.votes).filter(vote => vote === false).length;
   const passed = yes > state.countries.length / 2;
   const levy = passed ? crisis.cost : 0;
   const relief = passed ? crisis.relief : {};
   const resolved = state.countries.map(country => {
-    const plan = (hasOwn(state.plans, country.id) && state.plans[country.id]) || defaultBudget(country, state.round);
-    const budget = estimateBudget(country, plan, state.round);
-    const rawFood = country.food + budget.foodDelta + (crisis.impact.food ?? 0) + (relief.food ?? 0);
+    const plan = (hasOwn(state.plans, country.id) && state.plans[country.id]) || defaultBudget(country, state.round, state.crisisSeed);
+    const budget = estimateBudget(country, plan, state.round, state.crisisSeed);
+    const hasAlliance = state.alliances?.some(alliance => includesAlly(alliance, country.id));
+    const isSanctioned = state.sanctions?.some(sanction => sanction.to === country.id && sanction.expiresRound >= state.round);
+    const rawFood = country.food + budget.foodDelta + (crisis.impact.food ?? 0) + (relief.food ?? 0)
+      + (hasAlliance ? ALLIANCE_FOOD : 0);
     const shortage = Math.min(12, 3 * Math.max(0, -rawFood));
     return {
       ...country,
-      treasury: budget.treasury - levy,
+      treasury: Math.max(0, budget.treasury - levy + (hasAlliance ? ALLIANCE_CREDITS : 0)
+        - (isSanctioned ? SANCTION_TREASURY_LOSS : 0)),
       food: Math.min(FOOD_CAPACITY, Math.max(0, rawFood)),
       approval: Math.min(100, Math.max(0, country.approval + budget.approvalDelta + (crisis.impact.approval ?? 0) + (relief.approval ?? 0) - shortage)),
       economy: Math.min(100, Math.max(0, country.economy + budget.economyDelta + (crisis.impact.economy ?? 0) + (relief.economy ?? 0))),
@@ -255,7 +226,9 @@ function resolveRound(state: PresidentState, now: number): PresidentState {
     phase: finished ? "finished" : "planning",
     round: finished ? state.round : state.round + 1,
     deadline: finished ? null : now + ROUND_MS,
-    countries: resolved, lastRound, votes: {}, plans: {}, offers: [], accordIds: [], winnerIds: winners.map(country => country.id)
+    countries: resolved, lastRound, votes: {}, plans: {}, offers: [], accordIds: [], winnerIds: winners.map(country => country.id),
+    allianceOffers: [], allianceProposedIds: [], sanctionIssuedIds: [],
+    sanctions: (state.sanctions ?? []).filter(sanction => !finished && sanction.expiresRound > state.round)
   };
   const council = addHeadline(nextState, `Round ${state.round} · ${crisis.title} — motion ${passed ? "passed" : "failed"} (${yes} yes, ${no} no).`);
   return finished ? addHeadline(council, `Election results · ${winners.map(country => country.country).join(" and ")} ${winners.length === 1 ? "wins" : "share the win"} with ${topScore} points.`) : council;
@@ -284,12 +257,124 @@ function canTransfer(state: PresidentState, country: Country, give: Transfer, re
   const updated = tradeCountry(country, give, receive);
   if (updated.food > FOOD_CAPACITY) return false;
   const plan = hasOwn(state.plans, country.id) ? state.plans[country.id] : undefined;
-  return !plan || estimateBudget(updated, plan, state.round).affordable;
+  return !plan || estimateBudget(updated, plan, state.round, state.crisisSeed).affordable;
+}
+
+function nationId(country: Country) {
+  return country.countryId ?? NATIONS.find(nation => nation.name === country.country)?.id;
+}
+
+function nationStats({ id, name, treasury, food, harvest, approval, economy }: NonNullable<ReturnType<typeof getNation>>) {
+  return { country: name, countryId: id, treasury, food, harvest, approval, economy };
+}
+
+function chooseCountry(state: PresidentState, actor: Country, id: string): Result {
+  if (state.phase !== "lobby") return reject(state, "Choose your country before the summit begins.");
+  const nation = getNation(id);
+  if (!nation) return reject(state, "Choose a country from the world map.");
+  if (nationId(actor) === nation.id) return { state };
+  if (state.countries.some(country => nationId(country) === nation.id)) return reject(state, "Another president already leads this country.");
+  return { state: { ...state, countries: state.countries.map(country =>
+    country.id === actor.id ? { ...country, ...nationStats(nation) } : country
+  ) } };
+}
+
+const isBetween = ({ from, to }: AllianceOffer, a: string, b: string) =>
+  (from === a && to === b) || (from === b && to === a);
+const includesAlly = ({ a, b }: Alliance, playerId: string) => a === playerId || b === playerId;
+const includesParticipant = ({ from, to }: AllianceOffer, playerId: string) => from === playerId || to === playerId;
+
+export function areAllied(state: Pick<PresidentState, "alliances">, a: string, b: string) {
+  return a !== b && Boolean(state.alliances?.some(alliance => includesAlly(alliance, a) && includesAlly(alliance, b)));
+}
+
+export function hasSanctionBetween(state: Pick<PresidentState, "round" | "sanctions">, a: string, b: string) {
+  return Boolean(state.sanctions?.some(sanction => sanction.expiresRound >= state.round && isBetween(sanction, a, b)));
+}
+
+function getPeer(state: PresidentState, actor: Country, id: string) {
+  return state.countries.find(country => country.id === id && country.id !== actor.id);
+}
+
+function canAlly(state: PresidentState, a: string, b: string) {
+  return !hasSanctionBetween(state, a, b) && !state.alliances?.some(alliance => includesAlly(alliance, a) || includesAlly(alliance, b));
+}
+
+function proposeAlliance(state: PresidentState, actor: Country, to: string): Result {
+  const peer = getPeer(state, actor, to);
+  if (!peer) return reject(state, "Choose another president.");
+  if (!canAlly(state, actor.id, peer.id)) return reject(state, "A country already has an ally or sanctions separate this pair.");
+  if (state.allianceProposedIds?.includes(actor.id)) return reject(state, "You can propose one alliance per round.");
+  if (state.allianceOffers?.some(offer => isBetween(offer, actor.id, peer.id))) {
+    return reject(state, "Respond to the alliance proposal you already received.");
+  }
+  return { state: {
+    ...state,
+    allianceOffers: [...(state.allianceOffers ?? []), { from: actor.id, to: peer.id }],
+    allianceProposedIds: [...(state.allianceProposedIds ?? []), actor.id]
+  } };
+}
+
+function respondAlliance(state: PresidentState, actor: Country, from: string, accept: boolean): Result {
+  const offer = state.allianceOffers?.find(entry => entry.from === from && entry.to === actor.id);
+  const peer = getPeer(state, actor, from);
+  if (!offer || !peer || typeof accept !== "boolean") return reject(state, "That alliance proposal is no longer available.");
+  if (!accept) return { state: { ...state, allianceOffers: state.allianceOffers?.filter(entry => entry !== offer) } };
+  if (!canAlly(state, actor.id, peer.id)) return reject(state, "A country already has an ally or sanctions separate this pair.");
+  return { state: addHeadline({
+    ...state,
+    alliances: [...(state.alliances ?? []), { a: peer.id, b: actor.id }],
+    allianceOffers: state.allianceOffers?.filter(entry => !includesParticipant(entry, actor.id) && !includesParticipant(entry, peer.id))
+  }, `${peer.country} and ${actor.country} signed an alliance.`) };
+}
+
+function leaveAlliance(state: PresidentState, actor: Country, withId: string): Result {
+  const peer = getPeer(state, actor, withId);
+  if (!peer || !areAllied(state, actor.id, peer.id)) return reject(state, "There is no active alliance with this country.");
+  return { state: addHeadline({
+    ...state,
+    alliances: state.alliances?.filter(alliance => !includesAlly(alliance, actor.id))
+  }, `${actor.country} withdrew from its alliance with ${peer.country}.`) };
+}
+
+function imposeSanction(state: PresidentState, actor: Country, to: string): Result {
+  const peer = getPeer(state, actor, to);
+  if (!peer) return reject(state, "Choose another president.");
+  if (areAllied(state, actor.id, peer.id)) return reject(state, "Withdraw from the alliance before sanctioning this country.");
+  const active = (state.sanctions ?? []).filter(sanction => sanction.expiresRound >= state.round);
+  if (active.some(sanction => sanction.from === actor.id)) return reject(state, "You can maintain one outgoing sanction at a time.");
+  if (state.sanctionIssuedIds?.includes(actor.id)) return reject(state, "You can impose one sanction per round.");
+  if (actor.approval < SANCTION_APPROVAL_COST
+    || !canTransfer(state, actor, { credits: SANCTION_COST, food: 0 }, { credits: 0, food: 0 })) {
+    return reject(state, "You need 2 credits and 1 approval to issue a sanction without using your locked budget reserve.");
+  }
+  return { state: addHeadline({
+    ...state,
+    countries: state.countries.map(country => country.id === actor.id
+      ? { ...country, treasury: country.treasury - SANCTION_COST, approval: country.approval - SANCTION_APPROVAL_COST } : country),
+    sanctions: [...active, { from: actor.id, to: peer.id, expiresRound: Math.min(TOTAL_ROUNDS, state.round + 1) }],
+    sanctionIssuedIds: [...(state.sanctionIssuedIds ?? []), actor.id],
+    offers: state.offers.filter(offer => !isBetween(offer, actor.id, peer.id)),
+    allianceOffers: state.allianceOffers?.filter(offer => !isBetween(offer, actor.id, peer.id))
+  }, `${actor.country} imposed trade sanctions on ${peer.country}.`) };
+}
+
+function liftSanction(state: PresidentState, actor: Country, to: string): Result {
+  const peer = getPeer(state, actor, to);
+  const sanctions = state.sanctions ?? [];
+  if (!peer || !sanctions.some(sanction => sanction.from === actor.id && sanction.to === peer.id && sanction.expiresRound >= state.round)) {
+    return reject(state, "Only an active sanction’s issuer can lift it.");
+  }
+  return { state: addHeadline({
+    ...state,
+    sanctions: sanctions.filter(sanction => sanction.from !== actor.id || sanction.to !== peer.id)
+  }, `${actor.country} lifted its sanctions on ${peer.country}.`) };
 }
 
 function onOffer(state: PresidentState, actor: Country, command: Extract<PlayerCommand, { type: "offer" }>): Result {
-  const to = state.countries.find(country => country.id === command.to && country.id !== actor.id);
+  const to = getPeer(state, actor, command.to);
   if (!to) return reject(state, "Choose another president.");
+  if (hasSanctionBetween(state, actor.id, to.id)) return reject(state, "Sanctions block trade between these countries.");
   if (!isTransfer(command.give) || !isTransfer(command.want)) return reject(state, "Enter valid credit and food amounts.");
   const { give, want } = command;
   if (give.credits === want.credits && give.food === want.food) return reject(state, "Offer terms must exchange resources.");
@@ -306,6 +391,7 @@ function onResponse(state: PresidentState, actor: Country, command: Extract<Play
   if (!offer || typeof command.accept !== "boolean") return reject(state, "That offer is no longer available.");
   if (!command.accept) return { state: { ...state, offers: state.offers.filter(entry => entry !== offer) } };
   const from = state.countries.find(country => country.id === offer.from)!;
+  if (hasSanctionBetween(state, actor.id, from.id)) return reject(state, "Sanctions block trade between these countries.");
   if (!canTransfer(state, from, offer.give, offer.want) || !canTransfer(state, actor, offer.want, offer.give)) {
     return reject(state, "The terms no longer fit a country's resources or its locked budget.");
   }
@@ -328,17 +414,20 @@ function onResponse(state: PresidentState, actor: Country, command: Extract<Play
 
 function onJoin(state: PresidentState, id: string, rawName: string): Result {
   if (state.countries.some(country => country.id === id)) return { state };
-  if (state.phase !== "lobby" || state.countries.length >= countries.length) return reject(state, "This room is no longer accepting players.");
+  if (state.phase !== "lobby" || state.countries.length >= MAX_PLAYERS) return reject(state, "This room is no longer accepting players.");
   if (typeof rawName !== "string") return reject(state, "Enter a name with 1–24 characters.");
   const name = rawName.trim().replace(/\s+/g, " ");
   if (!name || name.length > 24) return reject(state, "Enter a name with 1–24 characters.");
   if (state.countries.some(country => country.name.toLowerCase() === name.toLowerCase())) return reject(state, "That name is already in this room.");
-  const country = { ...countries[state.countries.length], id, name, approval: 55, economy: 50, laws: [], accords: 0 };
+  const available = NATIONS.find(nation => !state.countries.some(country => nationId(country) === nation.id));
+  if (!available) return reject(state, "No countries are available.");
+  const country: Country = { id, name, ...nationStats(available), laws: [], accords: 0 };
   return { state: { ...state, hostId: state.hostId ?? id, countries: [...state.countries, country] } };
 }
 
 function onCommand(state: PresidentState, actor: Country, command: PlayerCommand, now: number): Result {
   if (typeof command !== "object" || command === null) return reject(state, "Unknown action.");
+  if (command.type === "choose-country") return chooseCountry(state, actor, command.countryId);
   if (command.type === "start") {
     if (state.phase !== "lobby" || actor.id !== state.hostId || state.countries.length < 2) {
       return reject(state, "The host can start after at least two presidents join.");
@@ -352,7 +441,7 @@ function onCommand(state: PresidentState, actor: Country, command: PlayerCommand
       if (!isPlan(command.plan)) return reject(state, "Choose valid tax, spending and law options.");
       const plan = command.plan;
       if (plan.law && actor.laws.includes(plan.law)) return reject(state, "You already passed that law.");
-      if (!estimateBudget(actor, plan, state.round).affordable) return reject(state, "Keep enough credits for this budget and the possible council contribution.");
+      if (!estimateBudget(actor, plan, state.round, state.crisisSeed).affordable) return reject(state, "Keep enough credits for this budget and the possible council contribution.");
       const next = { ...state, plans: { ...state.plans, [actor.id]: { tax: plan.tax, services: plan.services, investment: plan.investment, law: plan.law } } };
       return { state: Object.keys(next.plans).length === next.countries.length ? resolveRound(next, now) : next };
     }
@@ -367,6 +456,16 @@ function onCommand(state: PresidentState, actor: Country, command: PlayerCommand
       const offer = state.offers.find(entry => entry.id === command.offerId && entry.from === actor.id);
       return offer ? { state: { ...state, offers: state.offers.filter(entry => entry !== offer) } } : reject(state, "That offer is no longer available.");
     }
+    case "propose-alliance":
+      return proposeAlliance(state, actor, command.to);
+    case "respond-alliance":
+      return respondAlliance(state, actor, command.from, command.accept);
+    case "leave-alliance":
+      return leaveAlliance(state, actor, command.with);
+    case "sanction":
+      return imposeSanction(state, actor, command.to);
+    case "lift-sanction":
+      return liftSanction(state, actor, command.to);
   }
   return reject(state, "Unknown action.");
 }

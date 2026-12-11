@@ -14,7 +14,7 @@ export interface StudioGame {
 export const presidentSimulator: StudioGame = {
   name: "President Simulator",
   genre: "Multiplayer political strategy · 2–4 players",
-  description: "Lead a fictional country, bargain with other presidents, and make it to election day with voters behind you.",
+  description: "Choose a country on the world map, make alliances or impose sanctions, and face a different set of crises in each campaign.",
   artwork: {
     src: base + "art/studio-president.webp",
     alt: "A cabinet table overlooking the waterfront of a fictional capital at dusk",

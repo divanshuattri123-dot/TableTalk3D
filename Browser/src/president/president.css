@@ -164,7 +164,7 @@
 .pres-metrics dd, .pres-forecast dd { margin: 4px 0 0; font-size: 1.02rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pres-forecast { grid-template-columns: repeat(3,minmax(0,1fr)); border-block: 1px solid var(--pres-rule); padding: 12px 0; }
 .pres-desk-work { padding: 0; overflow: hidden; }
-.pres-desk-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--pres-ink); }
+.pres-desk-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--pres-ink); }
 .pres-desk-tabs button { min-height: 49px; padding: 5px; border: 0; border-bottom: 2px solid var(--pres-rule); color: var(--pres-muted); background: transparent; font-size: .85rem; }
 .pres-desk-tabs button[aria-pressed="true"] { border-color: var(--pres-gold); color: var(--pres-gold); background: var(--pres-pane); font-weight: 750; }
 .pres-desk-tabs span { color: var(--pres-green); }

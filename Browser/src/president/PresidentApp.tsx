@@ -4,6 +4,7 @@ import { createRoomCode, createSeatToken, normalizeRoom, savedSeat, usePresident
 import type { Session } from "./room";
 import { TOTAL_ROUNDS } from "./engine";
 import CountryDesk from "./CountryDesk";
+import { CountrySelection } from "./WorldDesk";
 
 const invitedRoom = normalizeRoom(new URLSearchParams(location.search).get("room") || "");
 
@@ -45,6 +46,7 @@ function PresidentRoom({ session, onBack }: { session: Session; onBack: () => vo
         <div><h1>Room lobby</h1><p>{snapshot.countries.length} / 4 presidents · {TOTAL_ROUNDS} rounds</p></div>
         <Invite room={session.room} />
       </div>
+      <CountrySelection state={snapshot} country={youCountry} connected={connected} send={send} />
       <div className="pres-country-grid">
         {snapshot.countries.map(country => <article className="pres-country" key={country.id} data-seat={snapshot.countries.indexOf(country)}>
           <p className="pres-eyebrow">{country.id === you ? "Your country" : country.name}</p>
@@ -88,7 +90,7 @@ export default function PresidentApp() {
         <div className="pres-entry-intro">
           <p className="pres-eyebrow">Multiplayer preview</p>
           <h1 id="pres-play-title">President Simulator</h1>
-          <p>Lead a country for eight rounds. Make deals with other presidents, respond to shared crises, and finish the term with voters behind you.</p>
+          <p>Choose a country on the world map. Make alliances, negotiate trade, and respond to eight rounds of world crises before election day.</p>
         </div>
         <form className="pres-panel pres-room-form" onSubmit={event => { event.preventDefault(); enter(false); }}>
           <h2>Assemble your summit</h2>

@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { getCrisis, scoreCountry, TOTAL_ROUNDS } from "./engine";
 import type { Country, PlayerCommand, PresidentSnapshot } from "./engine";
 import { BudgetPanel, CouncilPanel, DiplomacyPanel, RoundReport } from "./Panels";
+import { WorldDesk } from "./WorldDesk";
 
 const tabs = [
+  ["world", "World map"],
   ["office", "Budget & laws"],
   ["diplomacy", "Diplomacy"],
   ["council", "Council"],
@@ -41,12 +43,14 @@ export default function CountryDesk({ state, country, connected, message, clockO
   clockOffset: number;
   send: (command: PlayerCommand) => void;
 }) {
-  const [tab, setTab] = useState<DeskTab>("office");
-  const crisis = getCrisis(state.round);
+  const [tab, setTab] = useState<DeskTab>("world");
+  const [tradePartner, setTradePartner] = useState<string>();
+  const crisis = getCrisis(state.round, state.crisisSeed);
   const finished = state.phase === "finished";
   const winners = state.countries.filter(other => state.winnerIds.includes(other.id));
   const standing = finished ? [...state.countries].sort((a, b) => scoreCountry(b) - scoreCountry(a)) : state.countries;
-  const incoming = state.offers.filter(offer => offer.to === country.id).length;
+  const incoming = state.offers.filter(offer => offer.to === country.id).length
+    + state.allianceOffers.filter(offer => offer.to === country.id).length;
   const recent = state.lastRound?.changes.find(change => change.id === country.id);
 
   return <div className="pres-desk">
@@ -92,9 +96,15 @@ export default function CountryDesk({ state, country, connected, message, clockO
             {label}{id === "diplomacy" && incoming > 0 && <span> {incoming}</span>}
           </button>)}
         </nav>
-        <div key={state.round} className="pres-tab-content">
+        <div className="pres-tab-content" hidden={tab !== "world"}>
+          <WorldDesk state={state} country={country} connected={connected} send={send} onTrade={target => {
+            setTradePartner(target);
+            setTab("diplomacy");
+          }} />
+        </div>
+        <div key={state.round} className="pres-tab-content" hidden={tab === "world"}>
           <div hidden={tab !== "office"}><BudgetPanel state={state} country={country} send={send} connected={connected} /></div>
-          <div hidden={tab !== "diplomacy"}><DiplomacyPanel state={state} country={country} send={send} connected={connected} /></div>
+          <div hidden={tab !== "diplomacy"}><DiplomacyPanel key={tradePartner} state={state} country={country} send={send} connected={connected} preferredTarget={tradePartner} /></div>
           <div hidden={tab !== "council"}><CouncilPanel state={state} send={send} connected={connected} /></div>
           <div hidden={tab !== "reports"}><RoundReport state={state} country={country} /></div>
         </div>

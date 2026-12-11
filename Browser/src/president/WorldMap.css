@@ -1,0 +1,119 @@
+.pres-atlas {
+  --atlas-paper: #f8e6c4;
+  --atlas-rule: #bcab866e;
+  min-width: 0;
+}
+
+.pres-atlas [data-map-status="available"] { --atlas-mark: #adbda5; --atlas-tone: #36535a; }
+.pres-atlas [data-map-status="occupied"] { --atlas-mark: #adc4e1; --atlas-tone: #3d5c79; }
+.pres-atlas [data-map-status="own"] { --atlas-mark: #a3e3d9; --atlas-tone: #246864; }
+.pres-atlas [data-map-status="ally"] { --atlas-mark: #f3cf87; --atlas-tone: #6d5933; }
+.pres-atlas [data-map-status="sanctioned"] { --atlas-mark: #f6ab99; --atlas-tone: #884d46; }
+
+.pres-atlas-frame {
+  overflow: hidden;
+  border: 1px solid var(--atlas-rule);
+  border-radius: 8px;
+  background: #0b202d;
+}
+.pres-atlas-chart { display: block; width: 100%; height: auto; }
+.pres-atlas-shoals, .pres-atlas-navigation { fill: none; pointer-events: none; }
+.pres-atlas-shoals path {
+  stroke: #81b6b9;
+  stroke-opacity: .2;
+  fill: #65a6a9;
+  fill-opacity: .08;
+}
+.pres-atlas-navigation path { stroke: #83b7bd; stroke-opacity: .4; stroke-dasharray: 2 5; }
+.pres-atlas-navigation circle { fill: #83b7bd; fill-opacity: .65; }
+.pres-atlas-sea-labels {
+  fill: #a5bfc0;
+  font: italic 11px Georgia, serif;
+  letter-spacing: .23em;
+  pointer-events: none;
+}
+.pres-atlas-compass { fill: none; stroke: #e6cca0; stroke-opacity: .72; stroke-width: 1; pointer-events: none; }
+.pres-atlas-compass path:first-of-type { fill: #e6cca04d; }
+.pres-atlas-compass text { fill: #e6cca0; stroke: none; text-anchor: middle; font: 700 9px system-ui, sans-serif; }
+.pres-atlas-territory {
+  cursor: pointer;
+  fill: var(--atlas-tone);
+  stroke: var(--atlas-mark);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transition: filter .18s, fill .18s;
+}
+.pres-atlas-land[data-map-status="available"] .pres-atlas-territory { fill: var(--atlas-soil); }
+.pres-atlas-land:hover .pres-atlas-territory { filter: brightness(1.22); }
+.pres-atlas-land[data-selected="true"] .pres-atlas-territory {
+  stroke-width: 2;
+  stroke: #ffe9b9;
+  filter: brightness(1.28) drop-shadow(0 0 5px #ffdda540);
+}
+.pres-atlas-terrain { pointer-events: none; opacity: .55; }
+.pres-atlas-chart pattern path { stroke: #acb59d; stroke-opacity: .19; fill: none; stroke-width: .8; }
+.pres-atlas-label path { fill: var(--atlas-mark); stroke: #26393d; stroke-width: .8; }
+.pres-atlas-label text {
+  fill: #fff0d9;
+  stroke: #14282ecc;
+  stroke-width: 2.5;
+  paint-order: stroke;
+  stroke-linejoin: round;
+  font: 600 15px Georgia, serif;
+  letter-spacing: .018em;
+}
+
+.pres-atlas-legend, .pres-atlas-picker {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.pres-atlas-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0;
+  color: var(--pres-muted, #c0c8bf);
+  font-size: .76rem;
+}
+.pres-atlas-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.pres-atlas-legend i, .pres-atlas-mark {
+  display: block;
+  width: .5rem;
+  height: .5rem;
+  background: var(--atlas-mark);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+.pres-atlas-picker {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.3rem, 24%)), 1fr));
+}
+.pres-atlas-picker button {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #f1e5cd39;
+  border-radius: 5px;
+  color: var(--atlas-paper);
+  background: #162834;
+  text-align: left;
+}
+.pres-atlas-picker button:hover { background: #283b43; }
+.pres-atlas-picker button[aria-pressed="true"] { border-color: #ecbc75; background: #3e392b; }
+.pres-atlas-picker button:focus-visible { outline: 2px solid #ecbc75; outline-offset: 2px; }
+.pres-atlas-option { display: grid; min-width: 0; line-height: 1.15; overflow-wrap: anywhere; }
+.pres-atlas-option strong { font-size: .85rem; }
+.pres-atlas-option small { color: var(--atlas-mark); font-size: .72rem; }
+
+@media (max-width: 550px) {
+  .pres-atlas-label text { font-size: 17px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pres-atlas-territory { transition: none; }
+}

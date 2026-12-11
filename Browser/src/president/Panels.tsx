@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { DEFAULT_PLAN, estimateBudget, getCrisis, LAWS } from "./engine";
+import { DEFAULT_PLAN, estimateBudget, getCrisis, hasSanctionBetween, LAWS } from "./engine";
 import type { Country, LawId, Offer, Plan, PlayerCommand, PresidentSnapshot, Transfer } from "./engine";
+import { DiplomacyBrief, ForeignBudgetNote } from "./WorldDesk";
 
 interface PanelProps {
   state: PresidentSnapshot;
@@ -16,7 +17,7 @@ const signed = (amount: number) => amount > 0 ? `+${amount}` : String(amount);
 export function BudgetPanel({ state, country, send, connected }: PanelProps) {
   const [draft, setDraft] = useState<Plan>(state.myPlan ?? DEFAULT_PLAN);
   const plan = state.myPlan ?? draft;
-  const forecast = estimateBudget(country, plan, state.round);
+  const forecast = estimateBudget(country, plan, state.round, state.crisisSeed);
   const selectedLaw = LAWS.find(law => law.id === plan.law);
   const locked = state.lockedIds.includes(country.id);
 
@@ -52,6 +53,7 @@ export function BudgetPanel({ state, country, send, connected }: PanelProps) {
       <div><dt>Economy</dt><dd>{signed(forecast.economyDelta)}</dd></div>
       <div><dt>Food</dt><dd>{signed(forecast.foodDelta)}</dd></div>
     </dl>
+    <ForeignBudgetNote state={state} country={country} />
     {country.laws.length > 0 && <p className="pres-laws-enacted">Enacted laws: {LAWS.filter(law => country.laws.includes(law.id)).map(law => law.title).join(", ")}</p>}
     <p className={forecast.affordable ? "" : "pres-warning"}>Keep {forecast.councilReserve} credits available for the council levy.</p>
     {locked ? <p className="pres-locked" role="status">Plan locked. The round resolves when everyone locks in or time runs out.</p>
@@ -73,14 +75,15 @@ function TransferFields({ label, value, onChange }: { label: string; value: Tran
   </fieldset>;
 }
 
-export function DiplomacyPanel({ state, country, send, connected }: PanelProps) {
+export function DiplomacyPanel({ state, country, send, connected, preferredTarget }: PanelProps & { preferredTarget?: string }) {
   const otherCountries = state.countries.filter(other => other.id !== country.id);
-  const [to, setTo] = useState(otherCountries[0]?.id ?? "");
+  const [to, setTo] = useState(preferredTarget ?? otherCountries.find(other => !hasSanctionBetween(state, country.id, other.id))?.id ?? "");
   const [give, setGive] = useState(emptyTransfer);
   const [want, setWant] = useState(emptyTransfer);
   const settled = state.accordIds.includes(country.id);
   const counterpart = otherCountries.find(other => other.id === to);
-  const canOffer = connected && !settled && !!counterpart && !state.accordIds.includes(to);
+  const tradeRestricted = hasSanctionBetween(state, country.id, to);
+  const canOffer = connected && !settled && !!counterpart && !state.accordIds.includes(to) && !tradeRestricted;
   const validTransfer = (transfer: Transfer) => [transfer.credits, transfer.food].every(amount => Number.isSafeInteger(amount) && amount >= 0);
   const canSubmit = canOffer && validTransfer(give) && validTransfer(want)
     && give.credits <= country.treasury && give.food <= country.food
@@ -96,6 +99,7 @@ export function DiplomacyPanel({ state, country, send, connected }: PanelProps) 
   return <section className="pres-subpanel" aria-labelledby="pres-diplomacy-heading">
     <h2 id="pres-diplomacy-heading">Diplomatic accords</h2>
     <p>Exchange credits and food. Each country can settle one accord per round.</p>
+    <DiplomacyBrief state={state} country={country} connected={connected} send={send} />
     {state.offers.map(offer => {
       const incoming = offer.to === country.id;
       const partner = state.countries.find(other => other.id === (incoming ? offer.from : offer.to));
@@ -118,18 +122,25 @@ export function DiplomacyPanel({ state, country, send, connected }: PanelProps) 
       if (canSubmit) send({ type: "offer", to, give, want });
     }}>
       <label>Send an offer to<select value={to} onChange={event => setTo(event.target.value)} disabled={!connected || settled}>
-        {otherCountries.map(other => <option key={other.id} value={other.id} disabled={state.accordIds.includes(other.id)}>{other.country}</option>)}
+        <option value="" disabled>Choose a country</option>
+        {otherCountries.map(other => {
+          const blocked = hasSanctionBetween(state, country.id, other.id);
+          return <option key={other.id} value={other.id} disabled={blocked || state.accordIds.includes(other.id)}>
+            {other.country}{blocked ? " · trade blocked" : ""}
+          </option>;
+        })}
       </select></label>
       <div className="pres-deal-terms"><TransferFields label="You give" value={give} onChange={setGive} />
         <TransferFields label="You request" value={want} onChange={setWant} /></div>
       {settled && <p className="pres-locked">You’ve settled your accord for this round.</p>}
+      {tradeRestricted && <p className="pres-warning">An active sanction blocks this trade.</p>}
       <button type="submit" className="pres-primary" disabled={!canSubmit}>Send offer</button>
     </form>
   </section>;
 }
 
 export function CouncilPanel({ state, send, connected }: Omit<PanelProps, "country">) {
-  const crisis = getCrisis(state.round);
+  const crisis = getCrisis(state.round, state.crisisSeed);
   return <section className="pres-subpanel" aria-labelledby="pres-council-heading">
     <h2 id="pres-council-heading">{crisis.title}</h2>
     <p>{crisis.description}</p>
