@@ -3,7 +3,7 @@ import { CLASSIC_CARDS, jailCardIndex } from "./classicCards";
 import { cardChoices, rememberCard } from "./cardProgress";
 import { cityPrice, spendCitySubsidy } from "./cityFinance";
 import {
-  ARREST_FINE, ARREST_MIN_ROLL, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canGangsterTravel,
+  ARREST_FINE, ARREST_ROLL, MISSED_ARREST_COST, canAttemptArrest, canBecomeGangster, canDemand, canDemolishCaptured, canGangsterTravel,
   capturedBy, gangsterDemandTarget, gangsterJailFee, gangsterStable, isWanted, mustAttemptArrest, reassignCapturedClaim,
   reconcileGangster, resolveGangsterRefusal, validGangsterDemand, warrantVoters
 } from "./gangster";
@@ -572,6 +572,26 @@ class Table {
       this.land(player.id);
       return;
     }
+    if (action.type === "GANGSTER_DEMOLISH") {
+      const { propertyId } = action;
+      requireRule(canDemolishCaptured(this.s, player.id, propertyId), "On your turn, choose a captured deed with a building to remove.");
+      const deed = this.s.properties[propertyId]!;
+      const hotel = deed.houses === 5;
+      if (hotel) {
+        // Demolition returns the hotel without replacing it with four houses.
+        this.s.bankHotels++;
+        deed.houses = 0;
+        deed.buildingCosts = [];
+      } else {
+        this.s.bankHouses++;
+        deed.houses--;
+        deed.buildingCosts?.pop();
+      }
+      const tile = getTile(propertyId, this.s.boardSize, this.s.city);
+      this.event(`${player.name} demolished a ${hotel ? "hotel" : "house"} on ${tile.name}.`, "civic",
+        { civic: "policy", playerId: player.id, recipientId: deed.ownerId, position: propertyId });
+      return;
+    }
     if (action.type === "GANGSTER_DEMAND") {
       const targetId = gangsterDemandTarget(this.s, action.propertyId);
       requireRule(canDemand(this.s, player.id) && targetId, "That deed is unavailable for a demand right now.");
@@ -615,14 +635,14 @@ class Table {
       die !== undefined && Number.isInteger(die) && die >= 1 && die <= 6, "This arrest attempt is no longer available.");
     gang.arrestRound = desk.round;
     if (desk.mayorId) gang.arrestTerm = desk.term;
-    gang.lastArrest = { id: this.s.nextEventId, officerId: player.id, playerId: wanted.playerId, die };
+    const caught = die === ARREST_ROLL;
+    gang.lastArrest = { id: this.s.nextEventId, officerId: player.id, playerId: wanted.playerId, die, caught, ...(caught ? { fine: ARREST_FINE } : {}) };
     wanted.warrantVotes = [];
-    if (die < ARREST_MIN_ROLL) {
+    if (!caught) {
       this.event(`${player.name} rolled ${die}. The Gangster escaped.`, "civic", { civic: "policy", playerId: player.id });
       this.pay(player.id, "bank", MISSED_ARREST_COST, "for a failed arrest");
       return;
     }
-    gang.lastArrest.fine = ARREST_FINE;
     const suspect = this.player(wanted.playerId);
     reassignCapturedClaim(this.s);
     gang.wanted = undefined;
@@ -657,6 +677,7 @@ class Table {
       case "GANGSTER_DEMAND":
       case "GANGSTER_REPLY":
       case "GANGSTER_CAPTURE":
+      case "GANGSTER_DEMOLISH":
       case "GANGSTER_WARRANT":
       case "GANGSTER_ARREST": this.gangster(action); break;
       case "ROLL": { if(this.s.phase === 'awaitingRoll') this.s.rentClaim=undefined; this.roll(action.playerId,action.dice); break; }

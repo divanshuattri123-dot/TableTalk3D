@@ -110,15 +110,15 @@ describe("City Hall funds",()=>{
     expect(projectCityState(secret,"a").mayor?.finance?.privateFeedback?.a).toMatch(/₹75/);
   });
 
-  it("returns the money plus doubling fines when caught while charging the reporter even on a guilty report",()=>{
+  it("returns the money plus doubling fines when caught and leaves the reporter's balance intact",()=>{
     let s=draw(room(),100);
     const bBefore=cash(s,"b");
     s=report(s,"b");
-    expect(cash(s,"b")).toBe(bBefore-200);
-    expect(s.mayor?.treasury).toBe(700);
+    expect(cash(s,"b")).toBe(bBefore);
+    expect(s.mayor?.treasury).toBe(500);
     expect(s.mayor?.finance?.diverted).toEqual({});
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(200);
-    expect(nextReportFee(s.mayor!.finance!,"b")).toBe(300);
+    expect(nextReportFee(s.mayor!.finance!,"b")).toBe(350);
     expect(nextReportFee(s.mayor!.finance!,"c")).toBe(200);
     s=advanceCityRound(s);
     s=draw(s,50);
@@ -126,10 +126,10 @@ describe("City Hall funds",()=>{
     expect(s.mayor?.mayorId).toBe("b");
     const cBefore=cash(s,"c");
     s=report(s,"c");
-    expect(cash(s,"c")).toBe(cBefore-200);
-    expect(s.mayor?.treasury).toBe(1100);
+    expect(cash(s,"c")).toBe(cBefore);
+    expect(s.mayor?.treasury).toBe(700);
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
-    expect(nextReportFee(s.mayor!.finance!,"c")).toBe(300);
+    expect(nextReportFee(s.mayor!.finance!,"c")).toBe(350);
     s={...s,mayor:newTerm(s.mayor!,"a")};
     expect(nextMayorFine(s.mayor!.finance!,"a")).toBe(400);
   });
@@ -157,35 +157,34 @@ describe("City Hall funds",()=>{
     expect(cash(apply(state, propose("wealth")),"b")).toBe(4200);
   });
 
-  it("escalates each reporter's Mayor report fee by 50% per report (guilty or clean) and handles dual debt cleanly", () => {
+  it("raises the reporter's next fee by 75% for either outcome and across Mayor changes", () => {
     let s = room();
-    // Report #1 (clean): ₹200
+    expect(nextReportFee(s.mayor!.finance!, "b", 1)).toBe(350);
     s = report(s, "b", "a");
     expect(cash(s, "b")).toBe(1300);
-    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(300);
-    // Report #2 (guilty): ₹300 deducted from reporter AND restitution + fine from Mayor
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(350);
+    expect(nextReportFee(s.mayor!.finance!, "b", 1)).toBe(612.5);
     s = advanceCityRound(s);
     s = draw(s, 50);
     s = report(s, "b", "a");
-    expect(cash(s, "b")).toBe(1000);
-    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(450);
-    // Report #3 (clean): ₹450
+    expect(cash(s, "b")).toBe(1300);
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(612.5);
     s = advanceCityRound(s);
-    s = report(s, "b", "a");
-    expect(cash(s, "b")).toBe(550);
-    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(675);
-    // Report #4 (guilty, BOTH reporter b and Mayor a fall into debt): ₹675 fee puts b at -125, guilty fine puts a into debt
+    s = { ...s, mayor: newTerm(s.mayor!, "c") };
+    s = report(s, "b", "c");
+    expect(cash(s, "b")).toBe(687.5);
+    expect(s.eventLog[0]?.text).toContain("₹612.50");
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(1071.88);
     s = advanceCityRound(s);
     s = { ...s, mayor: newTerm(s.mayor!, "a") };
     s = draw(s, 40);
-    s = player(s, "a", { cash: 10 });
+    s = player(player(s, "a", { cash: 10 }), "b", { cash: 3 });
     s = report(s, "b", "a");
     expect(s.phase).toBe("awaitingDebt");
-    expect(s.debts?.map(d => [d.playerId, d.amount])).toEqual([["b", 125], ["a", 230]]);
-    expect(s.eventLog[0]?.text).toContain("₹675 filing fee");
-    expect(s.eventLog[0]?.text).not.toContain("paid");
-    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(1013);
-    // Player c still starts at ₹200 independently
+    expect(cash(s, "b")).toBe(3);
+    expect(s.debts?.map(d => [d.playerId, d.amount])).toEqual([["a", 230]]);
+    expect(s.eventLog[0]?.text).toContain("at no cost");
+    expect(nextReportFee(s.mayor!.finance!, "b")).toBe(1875.79);
     expect(nextReportFee(s.mayor!.finance!, "c")).toBe(200);
   });
 
@@ -199,17 +198,24 @@ describe("City Hall funds",()=>{
     expect(cash(stale,"c")).toBe(cash(checked,"c"));
   });
 
-  it("charges the reporter fee and keeps unpaid guilty restitution in the debt queue",()=>{
+  it("puts an unpaid cleared report fee or guilty restitution in the responsible player's debt queue",()=>{
     const initial=room();
     let clean=report(initial,"b");
     expect(cash(clean,"b")).toBe(cash(initial,"b")-200);
     expect(clean.mayor?.treasury).toBe(600);
-    expect(reduceGame(clean,{type:"CITY_REPORT_MAYOR",playerId:"b",targetId:"a"}).notice).toBeTruthy();
+    const repeated = reduceGame(clean,{type:"CITY_REPORT_MAYOR",playerId:"b",targetId:"a"});
+    expect(repeated.notice).toBeTruthy();
+    expect(nextReportFee(repeated.mayor!.finance!,"b")).toBe(350);
+    expect(cash(repeated,"b")).toBe(cash(clean,"b"));
+    const short = report(player(initial,"b",{cash:25}),"b");
+    expect(short.phase).toBe("awaitingDebt");
+    expect(short.debts).toMatchObject([{playerId:"b",amount:175,city:true}]);
+    expect(short.mayor?.treasury).toBe(425);
     clean=report(player(draw(room(),175),"a",{cash:15}),"b");
     expect(clean.phase).toBe("awaitingDebt");
     expect(clean.debts?.[0]).toMatchObject({playerId:"a",amount:260,city:true});
-    expect(cash(clean,"b")).toBe(1300);
-    expect(clean.mayor?.treasury).toBe(440);
+    expect(cash(clean,"b")).toBe(1500);
+    expect(clean.mayor?.treasury).toBe(240);
     expect(mayorCanGrantLoan(clean,"a",240)).toBe(false);
     expect(reduceGame(clean,{type:"CITY_GRANT_LOAN",playerId:"a",term:1,targetId:"a",amount:240}).notice).toBeTruthy();
   });

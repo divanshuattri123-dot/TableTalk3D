@@ -1634,8 +1634,8 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       const reviews = { ...finance.reviews, [target]: previousReview + 1 };
       const caseState = { ...state, mayor: { ...desk, finance: { ...finance, reported, reportCounts, reviews } } };
       if (!amount) return civicEvent(
-        makePayment(caseState, id, "bank", reportFee, "to file a Mayor report", "city"),
-        `${player.name} filed a report on ${playerName(state,target)} with a ${formatRupees(reportFee)} filing fee. The books were clear.`,
+        makePayment(caseState, id, "bank", reportFee, "for a cleared Mayor report", "city"),
+        `${player.name} reported ${playerName(state,target)}. The books were clear, so the report cost ${formatRupees(reportFee)}.`,
         "policy", { playerId:id, recipientId:target, amount:reportFee }
       );
       const fine = nextMayorFine(finance,target);
@@ -1645,12 +1645,10 @@ function handleCityAction(original: GameState, action: CityAction): GameState {
       delete privateFeedback[target];
       const convictions = { ...finance.convictions, [target]: (finance.convictions[target] ?? 0) + 1 };
       const settled = { ...state, mayor: { ...desk, finance: { ...finance, reported, reportCounts, reviews, diverted, privateFeedback, convictions } } };
-      const afterFee = makePayment(settled, id, "bank", reportFee, "to file a Mayor report", "city");
-      const charged = afterFee.phase === "gameOver" ? afterFee
-        : makePayment(afterFee, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city");
+      const charged = makePayment(settled, target, "bank", roundRupees(amount + fine), "for Mayor restitution and the fine", "city");
       return civicEvent(
         charged,
-        `${player.name} filed a report on ${playerName(state,target)} with a ${formatRupees(reportFee)} filing fee. ${playerName(state,target)} was found guilty and ordered to return ${formatRupees(amount)} plus a ${formatRupees(fine)} fine.`,
+        `${player.name} reported ${playerName(state,target)} at no cost. ${playerName(state,target)} was found guilty and ordered to return ${formatRupees(amount)} plus a ${formatRupees(fine)} fine.`,
         "policy", { playerId:target, recipientId:id, amount:roundRupees(amount + fine) }
       );
     }
@@ -2036,6 +2034,7 @@ const applyAction = (state: GameState, action: GameAction): GameState => {
     case "GANGSTER_DEMAND":
     case "GANGSTER_REPLY":
     case "GANGSTER_CAPTURE":
+    case "GANGSTER_DEMOLISH":
     case "GANGSTER_WARRANT":
     case "GANGSTER_ARREST":
       return reject(state, "Gangster actions are available in new Mayor rooms.");

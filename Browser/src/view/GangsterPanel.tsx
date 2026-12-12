@@ -3,8 +3,8 @@ import { getBoard, getTile, isPurchasableTile } from "../engine/board";
 import { classicSpendableCash } from "../engine/classic";
 import { formatRupees as money } from "../engine/currency";
 import {
-  ARREST_FINE, ARREST_MIN_ROLL, MISSED_ARREST_COST, arrestOfficer, canAttemptArrest, canBecomeGangster,
-  canDemand, canGangsterTravel, capturedBy, demandsRemaining, gangsterCaptureAvailable, gangsterDeeds, gangsterDemandTarget,
+  ARREST_FINE, ARREST_ROLL, MISSED_ARREST_COST, arrestOfficer, canAttemptArrest, canBecomeGangster,
+  canDemand, canDemolishCaptured, canGangsterTravel, capturedBy, demandsRemaining, gangsterCaptureAvailable, gangsterDeeds, gangsterDemandTarget,
   gangsterStable, hasArrestAttemptLeft, isWantedInJail, mustAttemptArrest, warrantMajority, warrantVoters, warrantVotes
 } from "../engine/gangster";
 import type { GangsterState } from "../engine/gangster";
@@ -15,12 +15,13 @@ type Arrest = NonNullable<GangsterState["lastArrest"]>;
 function ArrestResult({ result, game }: { result: Arrest; game: GameState }) {
   const suspect = game.players.find(player => player.id === result.playerId)?.name ?? "The Gangster";
   const officer = game.players.find(player => player.id === result.officerId)?.name ?? "City Hall";
-  // Older saved arrest records predate the per-arrest amount.
+  // Older records used 5–6 for a successful arrest and may lack the recorded fine.
+  const caught = result.caught ?? (result.die >= 5);
   const fine = result.fine ?? 550;
   return <div className="gangster-arrest-result" role="status">
     <span className="arrest-die" aria-label={`Rolled ${result.die}`}>{["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"][result.die - 1]}</span>
-    <span><b>{result.die >= ARREST_MIN_ROLL ? `${suspect} was arrested` : `${suspect} escaped`}</b>
-      <small>{result.die >= ARREST_MIN_ROLL ? `${money(fine)} fine · Captured deeds returned` : `${officer} pays ${money(MISSED_ARREST_COST)}`}</small></span>
+    <span><b>{caught ? `${suspect} was arrested` : `${suspect} escaped`}</b>
+      <small>{caught ? `${money(fine)} fine · Captured deeds returned` : `${officer} pays ${money(MISSED_ARREST_COST)}`}</small></span>
   </div>;
 }
 
@@ -84,6 +85,7 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
   const votes = warrantVotes(game);
   const threshold = warrantMajority(game);
   const captured = wanted ? Object.keys(wanted.captures).map(Number).filter(id => capturedBy(game,id)) : [];
+  const buildings = mine ? captured.filter(id => (game.properties[id]?.houses ?? 0) > 0) : [];
   return <section className="gangster-panel" aria-label="Gangster and warrants">
     <div className="gangster-heading"><h3>{wanted ? `Wanted · ${name(wanted.playerId)}` : "Gangster"}</h3>
       {wanted && <span>{captured.length} captured {captured.length === 1 ? "deed" : "deeds"}</span>}</div>
@@ -97,7 +99,7 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
     {protectedUntil >= desk.round && <p>You’re protected from new demands through round {protectedUntil}.</p>}
     {targetDemand && <div className="gangster-choice">
       <p><b>Ransom for {property(targetDemand.propertyId)} · {money(targetDemand.amount)}</b></p>
-      <p>{captureAvailable ? "If you refuse, the Gangster immediately takes this deed’s rent. You keep the deed." : "The Gangster has already used this round’s capture."} Paying shields you from new demands through the end of the next round.</p>
+      <p>{captureAvailable ? "If you refuse, the Gangster immediately takes this deed’s rent and can demolish its buildings. You keep the deed." : "The Gangster has already used this round’s capture."} Paying shields you from new demands through the end of the next round.</p>
       {targetDemand.replyByTurn !== undefined && <p>Ending your turn without answering counts as a refusal.</p>}
       <div className="gangster-buttons">
         <button type="button" disabled={!replyReady || classicSpendableCash(game,localId) < targetDemand.amount}
@@ -107,6 +109,16 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
     </div>}
     {mine && <>
       <p>Half rent or the better district discount. New taxes are waived while Wanted. Rent from captured deeds is uncapped.</p>
+      {buildings.length > 0 && <div className="gangster-choice">
+        <p><b>Demolish captured buildings</b></p>
+        <p>On your turn, remove one building at a time. It returns to the bank with no payout. The damage stays after the owner regains control.</p>
+        <div className="gangster-buttons">
+          {buildings.map(id => <button type="button" key={id} disabled={!available || !canDemolishCaptured(game, localId, id)}
+            onClick={() => sendAction({type:"GANGSTER_DEMOLISH",playerId:localId,propertyId:id})}>
+            Remove {game.properties[id]!.houses === 5 ? "hotel" : "house"} from {property(id)}
+          </button>)}
+        </div>
+      </div>}
       {canMove && <form className="gangster-choice" onSubmit={event => {
         event.preventDefault();
         if (sendAction({type:"GANGSTER_TRAVEL",playerId:localId,propertyId:Number(destination)}) !== false) onClose();
@@ -135,7 +147,7 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
       </form>}
     </>}
     {wanted && !mine && <>
-      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} Cannot arrest while the Gangster is in Jail. 1–4 escapes and costs the officer ₹100. 5–6 arrests the Gangster, returns captured deeds, and sends them to Jail with a {money(ARREST_FINE)} fine.</p>
+      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} Cannot arrest while the Gangster is in Jail. 1–{ARREST_ROLL - 1} lets the Gangster escape and costs the officer {money(MISSED_ARREST_COST)}. Only a {ARREST_ROLL} arrests the Gangster, returns control of captured deeds, and sends them to Jail with a {money(ARREST_FINE)} fine.</p>
       {arrestOfficer(game)?.id === localId && <button type="button" disabled={!stable || !canAttemptArrest(game,localId)}
         onClick={() => sendAction({type:"GANGSTER_ARREST",playerId:localId,wantedId:wanted.playerId,term:desk.term,round:desk.round})}>
         {mustAttemptArrest(game,localId) ? "Roll the required arrest die" : isWantedInJail(game) ? "Cannot arrest while in Jail" : !hasArrestAttemptLeft(game) ? (desk.mayorId ? "Arrest roll used this term" : "Arrest roll used this round") : "Roll arrest die"}

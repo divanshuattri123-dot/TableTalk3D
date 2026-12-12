@@ -2,7 +2,7 @@ import { getBoard, getPurchasableTile, isPurchasableTile } from "./board";
 import { roundRupees } from "./currency";
 import type { GameState, Player } from "./types";
 
-export const ARREST_MIN_ROLL = 5;
+export const ARREST_ROLL = 6;
 export const ARREST_FINE = 300;
 export const MISSED_ARREST_COST = 100;
 
@@ -20,7 +20,7 @@ export interface GangsterState {
   used: string[];
   arrestRound?: number;
   arrestTerm?: number;
-  lastArrest?: { id: number; officerId: string; playerId: string; die: number; fine?: number };
+  lastArrest?: { id: number; officerId: string; playerId: string; die: number; caught?: boolean; fine?: number };
   wanted?: {
     playerId: string;
     captures: Record<number, string>;
@@ -39,6 +39,7 @@ export type GangsterAction =
   | { type: "GANGSTER_DEMAND"; playerId: string; propertyId: number; amount: number }
   | { type: "GANGSTER_REPLY"; playerId: string; demandId: number; pay: boolean }
   | { type: "GANGSTER_CAPTURE"; playerId: string; demandId: number }
+  | { type: "GANGSTER_DEMOLISH"; playerId: string; propertyId: number }
   | { type: "GANGSTER_WARRANT"; playerId: string; wantedId: string }
   | { type: "GANGSTER_ARREST"; playerId: string; wantedId: string; term: number; round: number; die?: number };
 
@@ -117,6 +118,14 @@ export function capturedBy(state: GameState, propertyId: number) {
   const title = wanted?.captures[propertyId];
   if (wanted && title && state.properties[propertyId]?.ownerId === title &&
     state.players.some(p => p.id === wanted.playerId && !p.bankrupt)) return wanted.playerId;
+}
+
+export function canDemolishCaptured(state: GameState, id: string, propertyId: number) {
+  const deed = state.properties[propertyId];
+  return gangsterStable(state) && state.activePlayerId === id && !isWantedInJail(state) &&
+    capturedBy(state, propertyId) === id && deed?.ownerId !== undefined && deed.houses > 0 &&
+    state.mayor?.seats[deed.ownerId]?.loanStatus !== "seized" &&
+    getPurchasableTile(propertyId, state.boardSize, state.city)?.kind === "property";
 }
 
 export function gangsterDeeds(state: GameState) {

@@ -4,6 +4,7 @@ import type { GameState } from "./types";
 export type FinanceProgram = "deeds" | "buildings";
 export const FINANCE_DISCOUNTS: Record<FinanceProgram, number> = { deeds: 30, buildings: 50 };
 export const FALSE_REPORT_FINE = 200;
+export const REPORT_FEE_INCREASE_PERCENT = 75;
 export const AUCTION_FUNDING = 200;
 
 export interface CityFinance {
@@ -52,10 +53,10 @@ export function spendCitySubsidy(state: GameState, program: FinanceProgram, subs
 
 export const nextMayorFine = (record: CityFinance, id: string) => 100 * 2 ** Math.min(38, record.convictions[id] ?? 0);
 
-export function nextReportFee(record: CityFinance, id: string) {
-  const count = Math.min(35, record.reportCounts?.[id] ?? 0);
+export function nextReportFee(record: CityFinance, id: string, additionalReports = 0) {
+  const count = Math.min(35, (record.reportCounts?.[id] ?? 0) + additionalReports);
   let fee = FALSE_REPORT_FINE;
-  for (let i = 0; i < count; i++) fee = Math.round(fee * 1.5);
+  for (let i = 0; i < count; i++) fee = roundRupees(fee * (1 + REPORT_FEE_INCREASE_PERCENT / 100));
   return fee;
 }
 

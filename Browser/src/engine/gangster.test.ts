@@ -167,6 +167,47 @@ describe("Gangster comeback",()=>{
     expect(recordRent(s,"b",5000)).toBe(s);
   });
 
+  it("removes a captured house without payout, reduces later rent and preserves the damage after arrest", () => {
+    let s = deed(wanted(), 39, "a");
+    s.properties[39] = { ...s.properties[39]!, houses: 3, buildingCosts: [200, 150, 100] };
+    s.bankHouses -= 3;
+    s = cash(refuse(demand(s, 39)), "b", { cash: 800 });
+    const before = land(cash(s, "c", { position: 36 }), "c", [1, 2]).rentClaim!;
+    const remove = { type: "GANGSTER_DEMOLISH", playerId: "b", propertyId: 39 } as const;
+    const after = act(s, remove);
+    expect(s.properties[39]).toMatchObject({ houses: 3, buildingCosts: [200, 150, 100] });
+    expect(after.properties[39]).toMatchObject({ ownerId: "a", houses: 2, buildingCosts: [200, 150] });
+    expect(after.bankHouses).toBe(s.bankHouses + 1);
+    expect(after.bankHotels).toBe(s.bankHotels);
+    expect(after.players.map(player => player.cash)).toEqual(s.players.map(player => player.cash));
+    const landed = land(cash(after, "c", { position: 36 }), "c", [1, 2]);
+    expect(landed.rentClaim!.amount).toBeLessThan(before.amount);
+    expect(landed.rentClaim!.ownerId).toBe("b");
+    const arrested = act(landed, arrest(landed, 6));
+    expect(arrested.properties[39]).toEqual(after.properties[39]);
+    expect(arrested.rentClaim?.ownerId).toBe("a");
+    expect(capturedBy(arrested, 39)).toBeUndefined();
+    expect(reduceGame(turn(arrested, "b"), remove).notice).toBeTruthy();
+  });
+
+  it("returns a demolished hotel to the bank and rejects demolition outside the capture", () => {
+    let s = deed(deed(wanted(), 37, "a", 5), 39, "a", 5);
+    s.bankHotels -= 2;
+    const remove = { type: "GANGSTER_DEMOLISH", playerId: "b", propertyId: 39 } as const;
+    expect(reduceGame(s, remove).notice).toBeTruthy();
+    s = refuse(demand(s, 39));
+    expect(reduceGame(s, { ...remove, propertyId: 37 }).notice).toBeTruthy();
+    expect(reduceGame(turn(s, "a"), remove).notice).toBeTruthy();
+    expect(reduceGame(turn(s, "a"), { ...remove, playerId: "a" }).notice).toBeTruthy();
+    expect(reduceGame(cash(s, "b", { inJail: true }), remove).notice).toBeTruthy();
+    const after = act(s, remove);
+    expect(after.properties[39]).toMatchObject({ ownerId: "a", houses: 0, buildingCosts: [] });
+    expect(after.properties[37]?.houses).toBe(5);
+    expect(after.bankHotels).toBe(s.bankHotels + 1);
+    expect(after.bankHouses).toBe(s.bankHouses);
+    expect(reduceGame(after, remove).notice).toBeTruthy();
+  });
+
   it("uses one direct move, pays half rent and uses the better discount without collecting GO",()=>{
     const start=deed(cash(wanted(),"b",{position:37}),9,"a",5);
     const travel={type:"GANGSTER_TRAVEL",playerId:"b",propertyId:9} as const;
@@ -247,35 +288,35 @@ describe("Gangster comeback",()=>{
     expect(nextMayor(s,"a")).toBe("c");
   });
 
-  it("enforces the warrant, limits a ruling Mayor to 1 attempt per term, escapes on 1-4 and arrests on 5-6",()=>{
+  it("enforces the warrant, limits a ruling Mayor to 1 attempt per term and arrests only on a six",()=>{
     let s=turn(refuse(demand(deed(wanted(),39,"a",5),39)),"a");
     s=act(s,{type:"GANGSTER_WARRANT",playerId:"c",wantedId:"b"});
     expect(mustAttemptArrest(s,"a")).toBe(true);
     expect(reduceGame(s,{type:"ROLL",playerId:"a",dice:[1,2]}).notice).toBeTruthy();
     const before=p(s,"a").cash;
-    // Rolling 4 now counts as an escape (1-4 escape, 5-6 arrest).
-    s=act(s,arrest(s,4));
+    s=act(s,arrest(s,5));
     expect(p(s,"a").cash).toBe(before-100);
     expect(s.gangster?.wanted?.playerId).toBe("b");
+    expect(s.gangster?.lastArrest).toMatchObject({die:5,caught:false});
     expect(canAttemptArrest(s,"a")).toBe(false);
     expect(reduceGame(s,arrest(s,6)).notice).toBeTruthy();
     // Even in Round 2 of the SAME Mayor term, Mayor 'a' cannot roll again.
     s=round(s,2);
     expect(canAttemptArrest(s,"a")).toBe(false);
     expect(reduceGame(s,arrest(s,6)).notice).toBeTruthy();
-    // Once a new Mayor term starts (term 2, Mayor 'c'), the new Mayor gets 1 attempt and arrests on 5.
+    // A new Mayor gets a fresh attempt.
     s={...s,mayor:{...s.mayor!,mayorId:"c",term:2,round:3,termStart:3}};
     s=land(cash(s,"c",{cash:4000,position:36}),"c",[1,2]);
     expect(s.rentClaim?.ownerId).toBe("b");
     s=cash(s,"b",{cash:800});
     expect(canAttemptArrest(s,"c")).toBe(true);
-    s=act(s,{type:"GANGSTER_ARREST",playerId:"c",wantedId:"b",term:2,round:3,die:5});
+    s=act(s,{type:"GANGSTER_ARREST",playerId:"c",wantedId:"b",term:2,round:3,die:6});
     expect(s.activePlayerId).toBe("c");
     expect(s.phase).toBe("awaitingEndTurn");
     expect(s.rentClaim?.ownerId).toBe("a");
     expect(s.gangster?.wanted).toBeUndefined();
     expect(s.gangster?.used).toContain("b");
-    expect(s.gangster?.lastArrest?.fine).toBe(300);
+    expect(s.gangster?.lastArrest).toMatchObject({die:6,caught:true,fine:300});
     expect(p(s,"b")).toMatchObject({cash:500,inJail:true,position:10});
     expect(gangsterJailFee(p(s,"b"))).toBe(100);
     s=act(turn(s,"b"),{type:"PAY",playerId:"b",kind:"jailFine"});
