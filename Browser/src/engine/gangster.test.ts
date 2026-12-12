@@ -275,10 +275,11 @@ describe("Gangster comeback",()=>{
     expect(s.rentClaim?.ownerId).toBe("a");
     expect(s.gangster?.wanted).toBeUndefined();
     expect(s.gangster?.used).toContain("b");
-    expect(p(s,"b")).toMatchObject({cash:250,inJail:true,position:10});
+    expect(s.gangster?.lastArrest?.fine).toBe(300);
+    expect(p(s,"b")).toMatchObject({cash:500,inJail:true,position:10});
     expect(gangsterJailFee(p(s,"b"))).toBe(100);
     s=act(turn(s,"b"),{type:"PAY",playerId:"b",kind:"jailFine"});
-    expect(p(s,"b")).toMatchObject({cash:150,inJail:false});
+    expect(p(s,"b")).toMatchObject({cash:400,inJail:false});
   });
 
   it("cannot arrest a Wanted Gangster while they are in Jail, and does not stall a warrant vote", () => {
@@ -302,7 +303,7 @@ describe("Gangster comeback",()=>{
     let s=turn(wanted(),"a");
     s=act(s,arrest(s,6));
     expect(s.phase).toBe("awaitingDebt");
-    expect(s.debts?.[0]).toMatchObject({playerId:"b",amount:340,city:true});
+    expect(s.debts?.[0]).toMatchObject({playerId:"b",amount:90,city:true});
     expect(s.gangster?.wanted).toBeUndefined();
     // Still in Jail -> cannot re-activate Gangster while in Jail even with negative balance.
     expect(canBecomeGangster(s,"b")).toBe(false);

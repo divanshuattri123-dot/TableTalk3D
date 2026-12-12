@@ -3,7 +3,7 @@ import { roundRupees } from "./currency";
 import type { GameState, Player } from "./types";
 
 export const ARREST_MIN_ROLL = 5;
-export const ARREST_FINE = 550;
+export const ARREST_FINE = 300;
 export const MISSED_ARREST_COST = 100;
 
 export interface GangsterDemand {
@@ -20,7 +20,7 @@ export interface GangsterState {
   used: string[];
   arrestRound?: number;
   arrestTerm?: number;
-  lastArrest?: { id: number; officerId: string; playerId: string; die: number };
+  lastArrest?: { id: number; officerId: string; playerId: string; die: number; fine?: number };
   wanted?: {
     playerId: string;
     captures: Record<number, string>;

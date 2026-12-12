@@ -15,10 +15,12 @@ type Arrest = NonNullable<GangsterState["lastArrest"]>;
 function ArrestResult({ result, game }: { result: Arrest; game: GameState }) {
   const suspect = game.players.find(player => player.id === result.playerId)?.name ?? "The Gangster";
   const officer = game.players.find(player => player.id === result.officerId)?.name ?? "City Hall";
+  // Older saved arrest records predate the per-arrest amount.
+  const fine = result.fine ?? 550;
   return <div className="gangster-arrest-result" role="status">
     <span className="arrest-die" aria-label={`Rolled ${result.die}`}>{["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"][result.die - 1]}</span>
     <span><b>{result.die >= ARREST_MIN_ROLL ? `${suspect} was arrested` : `${suspect} escaped`}</b>
-      <small>{result.die >= ARREST_MIN_ROLL ? `${money(ARREST_FINE)} fine · Captured deeds returned` : `${officer} pays ${money(MISSED_ARREST_COST)}`}</small></span>
+      <small>{result.die >= ARREST_MIN_ROLL ? `${money(fine)} fine · Captured deeds returned` : `${officer} pays ${money(MISSED_ARREST_COST)}`}</small></span>
   </div>;
 }
 
@@ -133,7 +135,7 @@ export function GangsterPanel({ game, localId, available, sendAction, onClose }:
       </form>}
     </>}
     {wanted && !mine && <>
-      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} Cannot arrest while the Gangster is in Jail. 1–4 escapes and costs the officer ₹100. 5–6 arrests the Gangster, returns captured deeds, and sends them to Jail with a ₹550 fine.</p>
+      <p>Arrest roll · {desk.mayorId ? "1 attempt per Mayor term." : "1 attempt per round."} Cannot arrest while the Gangster is in Jail. 1–4 escapes and costs the officer ₹100. 5–6 arrests the Gangster, returns captured deeds, and sends them to Jail with a {money(ARREST_FINE)} fine.</p>
       {arrestOfficer(game)?.id === localId && <button type="button" disabled={!stable || !canAttemptArrest(game,localId)}
         onClick={() => sendAction({type:"GANGSTER_ARREST",playerId:localId,wantedId:wanted.playerId,term:desk.term,round:desk.round})}>
         {mustAttemptArrest(game,localId) ? "Roll the required arrest die" : isWantedInJail(game) ? "Cannot arrest while in Jail" : !hasArrestAttemptLeft(game) ? (desk.mayorId ? "Arrest roll used this term" : "Arrest roll used this round") : "Roll arrest die"}

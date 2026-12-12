@@ -622,6 +622,7 @@ class Table {
       this.pay(player.id, "bank", MISSED_ARREST_COST, "for a failed arrest");
       return;
     }
+    gang.lastArrest.fine = ARREST_FINE;
     const suspect = this.player(wanted.playerId);
     reassignCapturedClaim(this.s);
     gang.wanted = undefined;
